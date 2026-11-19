@@ -1,0 +1,14 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
+
+# Logs & Temp
+*.log
+__pycache__/
+*.pyc
+node_modules/
+.env

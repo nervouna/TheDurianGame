@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>榴莲弹头：保卫槟城 | DURIAN SLUG: PENANG DEFENSE</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    body {
+      background: #0d0b14;
+      color: #f8f0d8;
+      font-family: 'Courier New', 'Noto Sans SC', monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #cabinet {
+      position: relative;
+      border: 4px solid #3a2f28;
+      border-radius: 8px;
+      box-shadow:
+        0 0 0 2px #d99b26,
+        0 18px 50px rgba(0, 0, 0, 0.85),
+        0 0 35px rgba(154, 205, 50, 0.18);
+      background: #000;
+      max-width: 98vw;
+    }
+    canvas {
+      display: block;
+      width: min(96vw, 1152px);
+      height: auto;
+      aspect-ratio: 16 / 9;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: crosshair;
+    }
+    /* Subtle CRT scanlines toggleable feel */
+    #scanlines {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        rgba(18, 16, 16, 0) 50%,
+        rgba(0, 0, 0, 0.22) 50%
+      );
+      background-size: 100% 4px;
+      mix-blend-mode: multiply;
+      opacity: 0.7;
+    }
+    #controls-bar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      justify-content: center;
+      font-size: 13px;
+      color: #d6cfa8;
+      background: #191524;
+      padding: 8px 16px;
+      border-radius: 6px;
+      border: 1px solid #38304c;
+      max-width: 1152px;
+    }
+    .key {
+      display: inline-block;
+      background: #2f2842;
+      color: #ffd84d;
+      border: 1px solid #6c5d8c;
+      border-bottom-width: 3px;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-weight: bold;
+      font-size: 12px;
+      margin-right: 3px;
+    }
+    .tag-bio { color: #a8ff3e; font-weight: bold; }
+    .tag-heal { color: #ff6b8b; font-weight: bold; }
+    .tag-gold { color: #ffd84d; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div id="cabinet">
+    <canvas id="gameCanvas" width="512" height="288"></canvas>
+    <div id="scanlines"></div>
+  </div>
+
+  <div id="controls-bar">
+    <span><span class="key">A/D</span>或<span class="key">←/→</span>移动</span>
+    <span><span class="key">W/S</span>瞄准方向</span>
+    <span><span class="key">K</span>/<span class="key">Space</span>跳跃</span>
+    <span><span class="key">J</span>/<span class="key">左键</span>挥甩榴莲（<b>长按蓄力大风车弹反子弹！</b>）</span>
+    <span class="tag-bio"><span class="key">U</span>/<span class="key">右键</span>投掷生化毒榴莲</span>
+    <span class="tag-heal"><span class="key">L</span>劈开榴莲狂炫回血+叠上火狂暴</span>
+    <span class="tag-gold"><span class="key">1-4</span>/<span class="key">Q</span>切换榴莲品种</span>
+    <span><span class="key">R</span>重开</span>
+  </div>
+
+  <script type="module" src="./src/game.js?v=2"></script>
+</body>
+</html>
