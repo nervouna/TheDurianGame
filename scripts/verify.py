@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal CI verification for Durian Slug: Penang Defense."""
+"""CI verification for Durian Slug: Penang Liberation (v1.0)."""
 
 from pathlib import Path
 import re
@@ -14,11 +14,32 @@ REQUIRED_FILES = [
     "PROJECT_STATUS.md",
     "favicon.svg",
     "assets/banner.jpg",
+    "assets/bg/bg_georgetown.jpg",
+    "assets/bg/bg_kekloksi.jpg",
+    "assets/bg/bg_bayanlepas.jpg",
+    "assets/bg/bg_ferrystrait.jpg",
+    "assets/bg/bg_balikpulau.jpg",
+    "assets/sprites/hero_ah_keong.png",
+    "assets/sprites/hero_mei_ling.png",
+    "assets/sprites/hero_anand.png",
+    "assets/sprites/durian_head.png",
+    "assets/sprites/vehicle_trishaw.png",
+    "assets/sprites/vehicle_wokmech.png",
+    "assets/sprites/enemy_mars_grunt.png",
+    "assets/sprites/boss_kraken.png",
+    "assets/sprites/boss_naga.png",
+    "assets/sprites/boss_wafer.png",
+    "assets/sprites/boss_leviathan.png",
+    "assets/sprites/boss_emperor.png",
+    "src/assets.js",
+    "src/bgm.js",
     "src/audio.js",
     "src/pixel_engine.js",
     "src/art_penang.js",
     "src/sprites.js",
+    "src/progression.js",
     "src/world.js",
+    "src/ui.js",
     "src/game.js",
 ]
 

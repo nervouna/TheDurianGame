@@ -1,31 +1,38 @@
-// High-Detail SNK Metal Slug-Style Pixel Art Characters, Durians, Vehicles, Aliens & Boss
+// High-Detail SNK Metal Slug-Style Pixel Art Characters, 6 Durians, 2 Vehicles, 8 Aliens, 5 Bosses & Props
 import {
   bakeSprite,
   px,
   dot,
   shadedBall,
+  shadedCylinder,
   bakeExplosionFrames,
+  bakeSpecialExplosionSets,
   bakeDebrisSprites
-} from './pixel_engine.js?v=2';
+} from './pixel_engine.js?v=5';
 import {
   renderPenangParallax,
+  renderStagePlatforms,
   renderPenangGroundAndForeground
-} from './art_penang.js?v=2';
+} from './art_penang.js?v=5';
+import { hdAssets } from './assets.js?v=5';
 
 export function pxRect(ctx, x, y, w, h, color) {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-export function drawPenangBackground(ctx, camX, width, height, time) {
-  renderPenangParallax(ctx, camX, width, height, 236, time);
+export function drawPenangBackground(ctx, camX, width, height, time, biome = 'georgetown') {
+  renderPenangParallax(ctx, camX, width, height, 236, time, biome);
 }
 
-export function drawGround(ctx, camX, width, groundY, height, time) {
-  renderPenangGroundAndForeground(ctx, camX, width, height, groundY, time);
+export function drawPlatforms(ctx, platforms, camX, biome = 'georgetown', time = 0) {
+  renderStagePlatforms(ctx, platforms, camX, biome, time);
 }
 
-// Lazy-baked sprite cache (created once on first frame)
+export function drawGround(ctx, camX, width, groundY, height, time, biome = 'georgetown') {
+  renderPenangGroundAndForeground(ctx, camX, width, height, groundY, time, biome);
+}
+
 let cache = null;
 
 function bakeDurianSprite(variety, big = false) {
@@ -37,12 +44,13 @@ function bakeDurianSprite(variety, big = false) {
     kampung: ['#1e3518', '#31572c', '#4f772d', '#90a955', '#ecf39e'],
     musang: ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff'],
     bio: ['#2b4c08', '#4d7c0f', '#84cc16', '#bef264', '#f3e8ff'],
-    redprawn: ['#590d22', '#9b2226', '#e63946', '#ff9f1c', '#fff3b0']
+    redprawn: ['#590d22', '#9b2226', '#e63946', '#ff9f1c', '#fff3b0'],
+    blackthorn: ['#1a0f2e', '#3c096c', '#78350f', '#f59e0b', '#fef08a'],
+    bamboo: ['#083344', '#0e7490', '#22d3ee', '#a5f3fc', '#ffffff']
   };
   const ramp = ramps[variety] || ramps.kampung;
 
   return bakeSprite(size, size, (cx) => {
-    // 12 sharp pyramidal thorns radiating around shell!
     for (let i = 0; i < 12; i++) {
       const a = (i * Math.PI * 2) / 12;
       const tx = Math.round(c + Math.cos(a) * (r + 3));
@@ -51,13 +59,11 @@ function bakeDurianSprite(variety, big = false) {
       const my = Math.round(c + Math.sin(a) * (r + 1));
       px(cx, mx - 1, my - 1, 3, 3, ramp[1]);
       px(cx, tx - 1, ty - 1, 2, 2, ramp[3]);
-      dot(cx, tx, ty, ramp[4]);
+      dot(cx, tx, ty, variety === 'blackthorn' ? '#140f1d' : ramp[4]);
     }
 
-    // 3D shaded thorny sphere
     shadedBall(cx, c, c, r, ramp, -0.45, -0.55);
 
-    // Interior spiky texture dots
     for (let dy = -r + 3; dy <= r - 3; dy += 3) {
       for (let dx = -r + 3; dx <= r - 3; dx += 3) {
         if (dx * dx + dy * dy < (r - 2) * (r - 2)) {
@@ -67,14 +73,20 @@ function bakeDurianSprite(variety, big = false) {
       }
     }
 
-    // Split golden / toxic / fiery pulp seam!
     const pulpCol =
-      variety === 'bio' ? '#c084fc' : variety === 'redprawn' ? '#ffbe0b' : '#fde047';
+      variety === 'bio'
+        ? '#c084fc'
+        : variety === 'redprawn'
+        ? '#ffbe0b'
+        : variety === 'blackthorn'
+        ? '#fb923c'
+        : variety === 'bamboo'
+        ? '#e0f2fe'
+        : '#fde047';
     const pulpHi = variety === 'bio' ? '#f3e8ff' : '#ffffff';
     px(cx, c - r + 3, c - 1, (r - 3) * 2, 3, pulpCol);
     px(cx, c - r + 5, c, (r - 5) * 2, 1, pulpHi);
 
-    // Forged steel shackle collar
     px(cx, c - 3, c - r - 3, 6, 3, '#6c757d');
     px(cx, c - 2, c - r - 3, 3, 2, '#f8f9fa');
   }, '#140f1d');
@@ -95,64 +107,134 @@ function bakeChainLinks() {
 }
 
 function bakeHeroHeads() {
-  // 3 expressive SNK heads: 'normal', 'roar' (swinging!), 'eat' (stuffing golden durian!)
-  const makeHead = (mode) =>
+  const makeHead = (heroId, mode) =>
     bakeSprite(24, 22, (cx) => {
-      // Spiky black messy hair with blue-slate anime/SNK highlights
-      px(cx, 5, 2, 13, 6, '#1a1826');
-      px(cx, 3, 4, 4, 4, '#1a1826');
-      px(cx, 7, 0, 4, 3, '#1a1826');
-      px(cx, 13, 1, 4, 3, '#1a1826');
-      px(cx, 8, 2, 3, 1, '#4a4e69');
-      px(cx, 13, 3, 2, 1, '#4a4e69');
+      const skin = heroId === 'anand' ? '#9c5a34' : heroId === 'mei_ling' ? '#f2c6a0' : '#e09f6d';
+      const skinDk = heroId === 'anand' ? '#6f3b1e' : heroId === 'mei_ling' ? '#d49a6a' : '#ba7a4c';
+      const skinHi = heroId === 'anand' ? '#c68256' : heroId === 'mei_ling' ? '#ffe5d0' : '#f3ba8c';
 
-      // Face skin with warm 3-tone shading
-      px(cx, 6, 7, 12, 12, '#e09f6d');
-      px(cx, 6, 7, 3, 12, '#ba7a4c'); // back jaw shadow
-      px(cx, 15, 9, 3, 8, '#f3ba8c'); // cheekbone highlight
-      px(cx, 18, 12, 2, 3, '#e09f6d'); // nose!
+      if (heroId === 'mei_ling') {
+        // Auntie Mei Ling: High chef bun + jade pin + crimson Nanyang bandana!
+        shadedBall(cx, 6, 4, 4, ['#111', '#1a1826', '#2b2d42', '#4a4e69', '#8d99ae']);
+        px(cx, 2, 2, 4, 2, '#52b788'); // jade hairpin!
+        px(cx, 6, 2, 12, 6, '#1a1826');
+        px(cx, 5, 5, 14, 3, '#e63946');
+        px(cx, 8, 5, 9, 1, '#ffd166');
+      } else if (heroId === 'anand') {
+        // Mamak Anand: Wavy jet-black hair + turquoise-gold headband!
+        px(cx, 5, 2, 13, 6, '#14121f');
+        px(cx, 6, 0, 10, 3, '#14121f');
+        px(cx, 9, 2, 4, 1, '#4a4e69');
+        px(cx, 5, 6, 14, 3, '#00b4d8');
+        px(cx, 8, 6, 9, 1, '#ffd166');
+      } else {
+        // Ah Keong: Spiky messy hair + iconic Red Rambo headband!
+        px(cx, 5, 2, 13, 6, '#1a1826');
+        px(cx, 3, 4, 4, 4, '#1a1826');
+        px(cx, 7, 0, 4, 3, '#1a1826');
+        px(cx, 13, 1, 4, 3, '#1a1826');
+        px(cx, 8, 2, 3, 1, '#4a4e69');
+        px(cx, 5, 6, 14, 3, '#d62828');
+        px(cx, 8, 6, 9, 1, '#ff595e');
+        px(cx, 4, 7, 3, 3, '#9b2226');
+      }
 
-      // Iconic Red Rambo Headband across forehead!
-      px(cx, 5, 6, 14, 3, '#d62828');
-      px(cx, 8, 6, 9, 1, '#ff595e');
-      px(cx, 4, 7, 3, 3, '#9b2226'); // side knot
+      px(cx, 6, 7, 12, 12, skin);
+      px(cx, 6, 7, 3, 12, skinDk);
+      px(cx, 15, 9, 3, 8, skinHi);
+      px(cx, 18, 12, 2, 3, skin);
+
+      if (heroId === 'anand') {
+        // Dashing Mamak mustache!
+        px(cx, 12, 14, 6, 2, '#140f1d');
+      }
 
       if (mode === 'eat') {
-        // Happy squinted eye + HUGE stuffed cheeks + golden durian pulp in mouth!
         px(cx, 13, 10, 4, 1, '#140f1d');
         px(cx, 12, 13, 8, 6, '#800f2f');
-        px(cx, 15, 13, 6, 5, '#fde047'); // chunk of Musang King!
+        px(cx, 15, 13, 6, 5, '#fde047');
         px(cx, 16, 14, 4, 2, '#ffffff');
       } else if (mode === 'roar') {
-        // Fierce angled brow + wide battle eye + roaring Metal Slug mouth!
         px(cx, 12, 9, 5, 1, '#140f1d');
         px(cx, 13, 10, 4, 3, '#ffffff');
         px(cx, 15, 11, 2, 2, '#140f1d');
-        // Wide battle shout mouth with white teeth!
         px(cx, 12, 14, 6, 5, '#6a040f');
         px(cx, 13, 14, 4, 1, '#ffffff');
         px(cx, 13, 18, 4, 1, '#ff758f');
       } else {
-        // Determined Marco-style eyes & confident grin
         px(cx, 12, 9, 5, 1, '#140f1d');
         px(cx, 13, 10, 4, 3, '#ffffff');
         px(cx, 15, 10, 2, 3, '#140f1d');
-        px(cx, 13, 16, 4, 1, '#ffffff'); // smirk teeth glint
-        dot(cx, 12, 15, '#9b5835');
+        px(cx, 13, 16, 4, 1, '#ffffff');
       }
     });
 
-  return {
-    normal: makeHead('normal'),
-    roar: makeHead('roar'),
-    eat: makeHead('eat')
-  };
+  const out = {};
+  for (const h of ['ah_keong', 'mei_ling', 'anand']) {
+    out[h] = {
+      normal: makeHead(h, 'normal'),
+      roar: makeHead(h, 'roar'),
+      eat: makeHead(h, 'eat')
+    };
+  }
+  return out;
+}
+
+function bakeVehicleSprites() {
+  // 1. Armed Penang Trishaw Slug Chassis!
+  const trishawHull = bakeSprite(68, 46, (cx) => {
+    // Reinforced Floral Armored Canopy
+    px(cx, 6, 4, 28, 12, '#d62828');
+    px(cx, 8, 6, 24, 8, '#ff4d6d');
+    dot(cx, 12, 8, '#ffd166');
+    dot(cx, 20, 9, '#a3e635');
+    dot(cx, 27, 7, '#ffd166');
+
+    // Dorsal Whole-Durian Mortar Tube angled 45 deg!
+    px(cx, 8, 14, 14, 8, '#495057');
+    px(cx, 6, 12, 10, 5, '#adb5bd');
+    px(cx, 5, 11, 4, 6, '#ffbe0b');
+
+    // Heavy Riveted Sidecar Armor Tub with SNK Hazard Trim!
+    px(cx, 8, 20, 44, 16, '#2b2d42');
+    px(cx, 10, 22, 40, 10, '#4a4e69');
+    for (let hx = 10; hx < 48; hx += 6) {
+      px(cx, hx, 32, 3, 3, '#ffbe0b');
+      px(cx, hx + 3, 32, 3, 3, '#140f1d');
+    }
+
+    // Twin Brass Durian-Seed Vulcan Gatling Barrels in front!
+    shadedCylinder(cx, 48, 20, 18, 5, ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff'], true);
+    shadedCylinder(cx, 48, 26, 18, 5, ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff'], true);
+    px(cx, 58, 19, 3, 13, '#343a40');
+    px(cx, 63, 19, 3, 13, '#343a40');
+  });
+
+  // 2. Bipedal Hawker Wok-Mech Exosuit Torso!
+  const wokMechTorso = bakeSprite(58, 46, (cx) => {
+    // Shoulder LPG Rocket Pods!
+    shadedCylinder(cx, 6, 4, 14, 12, ['#590d22', '#9b2226', '#d62828', '#ff4d6d', '#ffb3c1'], true);
+    px(cx, 18, 5, 4, 10, '#ffbe0b');
+
+    // Heavy Yellow/Steel Hawker Exosuit Chassis
+    shadedBall(cx, 26, 24, 16, ['#432818', '#9a5b13', '#eab308', '#fde047', '#ffffff']);
+    px(cx, 12, 26, 28, 14, '#495057');
+    for (let hx = 14; hx < 38; hx += 6) {
+      px(cx, hx, 35, 3, 4, '#ffbe0b');
+      px(cx, hx + 3, 35, 3, 4, '#140f1d');
+    }
+
+    // Front Giant Cast-Iron Wok Shield + Flamethrower Nozzle!
+    shadedBall(cx, 44, 24, 11, ['#14161f', '#212529', '#343a40', '#6c757d', '#dee2e6'], -0.5, -0.5);
+    px(cx, 48, 21, 8, 6, '#fb5607');
+    px(cx, 52, 22, 5, 4, '#fde047');
+  });
+
+  return { trishawHull, wokMechTorso };
 }
 
 function bakePropSprites() {
-  // 1. Detailed Penang Char Koay Teow Hawker Stall Cart!
   const hawker_cart = bakeSprite(62, 68, (cx) => {
-    // Striped Hawker Umbrella Canopy!
     px(cx, 29, 12, 3, 32, '#6c757d');
     for (let ux = 4; ux < 56; ux += 8) {
       px(cx, ux, 4, 4, 8, '#d62828');
@@ -161,127 +243,136 @@ function bakePropSprites() {
       px(cx, ux + 4, 12, 4, 2, '#ced4da');
     }
     px(cx, 10, 2, 40, 3, '#e63946');
-
-    // Hanging fluorescent tube light + chili/garlic strings!
     px(cx, 12, 16, 36, 2, '#e0fbfc');
-    px(cx, 10, 18, 2, 9, '#d62828'); // hanging red chilies
-    px(cx, 13, 18, 2, 7, '#f8f9fa'); // garlic string
-
-    // Glass ingredient showcase cabinet (left side) + soy sauce bottles
+    px(cx, 10, 18, 2, 9, '#d62828');
+    px(cx, 13, 18, 2, 7, '#f8f9fa');
     px(cx, 8, 30, 20, 12, '#48cae4');
     px(cx, 9, 31, 18, 10, '#1d3557');
-    px(cx, 10, 36, 8, 4, '#ffd166'); // yellow noodles pile!
-    px(cx, 19, 37, 6, 3, '#e63946'); // sambal chili bowl!
-    px(cx, 29, 35, 3, 7, '#582f0e'); // dark soy bottle
-    px(cx, 33, 36, 3, 6, '#e63946'); // chili bottle
-
-    // Black cast-iron Wok on right burner!
+    px(cx, 10, 36, 8, 4, '#ffd166');
+    px(cx, 19, 37, 6, 3, '#e63946');
+    px(cx, 29, 35, 3, 7, '#582f0e');
+    px(cx, 33, 36, 3, 6, '#e63946');
     px(cx, 38, 37, 16, 5, '#212529');
     px(cx, 40, 38, 6, 1, '#adb5bd');
-
-    // Stainless steel counter body + Red Penang Sign Banner
     px(cx, 6, 42, 50, 8, '#ced4da');
     px(cx, 6, 42, 50, 2, '#ffffff');
     px(cx, 6, 50, 50, 12, '#b5171e');
     px(cx, 8, 51, 46, 10, '#d62828');
     px(cx, 9, 52, 44, 8, '#ffd166');
     px(cx, 10, 53, 42, 6, '#9b2226');
-
-    // Spoked Wooden/Steel Cart Wheels!
     shadedBall(cx, 16, 61, 5, ['#111', '#222', '#495057', '#adb5bd', '#fff']);
     shadedBall(cx, 46, 61, 5, ['#111', '#222', '#495057', '#adb5bd', '#fff']);
   });
 
-  // 2. Pressurized LPG Cooking Gas Cylinder!
   const gas_tank = bakeSprite(20, 30, (cx) => {
-    // Brass valve collar
     px(cx, 6, 2, 8, 5, '#adb5bd');
     px(cx, 8, 4, 4, 3, '#ffd166');
-    // Cylindrical shaded red/teal steel body
     for (let y = 7; y < 27; y++) {
       px(cx, 3, y, 14, 1, '#9b2226');
       px(cx, 4, y, 10, 1, '#d62828');
       px(cx, 5, y, 4, 1, '#ff4d6d');
-      px(cx, 6, y, 2, 1, '#ffb3c1'); // specular vertical sheen!
+      px(cx, 6, y, 2, 1, '#ffb3c1');
     }
-    // Yellow hazard band
     px(cx, 3, 15, 14, 4, '#ffbe0b');
     px(cx, 5, 16, 3, 2, '#140f1d');
     px(cx, 11, 16, 3, 2, '#140f1d');
-    // Base foot ring
     px(cx, 4, 27, 12, 2, '#495057');
   });
 
-  // 3. Stenciled Wooden Durian Supply Crate
   const crate = bakeSprite(28, 28, (cx) => {
     px(cx, 2, 2, 24, 24, '#7f4f24');
     px(cx, 4, 4, 20, 20, '#b07d4f');
-    // Horizontal planks
     for (let y = 8; y < 24; y += 5) {
       px(cx, 4, y, 20, 1, '#582f0e');
       px(cx, 4, y + 1, 20, 1, '#ddb892');
     }
-    // Outer frame & diagonal brace
     px(cx, 2, 2, 24, 3, '#9c6644');
     px(cx, 2, 23, 24, 3, '#582f0e');
     px(cx, 2, 2, 3, 24, '#9c6644');
     px(cx, 23, 2, 3, 24, '#582f0e');
-    // Mini green durian stencil icon in middle!
     shadedBall(cx, 14, 14, 4, ['#1e3518', '#31572c', '#4f772d', '#90a955', '#ecf39e']);
   });
 
-  // 4. Penang Heritage Floral Trishaw (槟城花布人力三轮车)!
   const trishaw = bakeSprite(54, 44, (cx) => {
-    // Floral passenger sun-hood canopy!
     px(cx, 8, 4, 24, 12, '#e63946');
     px(cx, 10, 6, 20, 8, '#ff4d6d');
     dot(cx, 13, 8, '#ffd166');
     dot(cx, 19, 9, '#a3e635');
     dot(cx, 25, 7, '#ffd166');
-    // Cushioned passenger cab
     px(cx, 8, 16, 22, 14, '#7209b7');
     px(cx, 10, 18, 18, 8, '#f72585');
-    px(cx, 8, 28, 36, 4, '#2b2d42'); // chassis frame
-    // Rider saddle & handlebars behind/front
+    px(cx, 8, 28, 36, 4, '#2b2d42');
     px(cx, 36, 18, 6, 2, '#582f0e');
     px(cx, 41, 13, 3, 16, '#adb5bd');
-    px(cx, 39, 12, 6, 2, '#ffd166'); // brass bell!
-    // Spoked wheels with whitewall tires
+    px(cx, 39, 12, 6, 2, '#ffd166');
     shadedBall(cx, 18, 35, 7, ['#14161f', '#343a40', '#adb5bd', '#dee2e6', '#ffffff']);
     shadedBall(cx, 18, 35, 4, ['#1b1924', '#2b2d42', '#495057', '#6c757d', '#adb5bd']);
     shadedBall(cx, 42, 35, 7, ['#14161f', '#343a40', '#adb5bd', '#dee2e6', '#ffffff']);
     shadedBall(cx, 42, 35, 4, ['#1b1924', '#2b2d42', '#495057', '#6c757d', '#adb5bd']);
   });
 
-  // 5. Kopitiam Marble Table & Plastic Stools!
   const kopitiam_set = bakeSprite(44, 28, (cx) => {
-    // Left & right red plastic stools
     px(cx, 2, 16, 9, 3, '#e63946');
     px(cx, 3, 19, 2, 7, '#9b2226');
     px(cx, 8, 19, 2, 7, '#9b2226');
-
     px(cx, 33, 16, 9, 3, '#e63946');
     px(cx, 34, 19, 2, 7, '#9b2226');
     px(cx, 39, 19, 2, 7, '#9b2226');
-
-    // Round white marble kopitiam table!
     px(cx, 11, 10, 22, 4, '#f8f9fa');
     px(cx, 11, 13, 22, 2, '#adb5bd');
     px(cx, 20, 15, 4, 11, '#495057');
     px(cx, 15, 25, 14, 2, '#343a40');
-
-    // Iced Kopi Peng glass with green straw + plate of Kaya Toast on top!
     px(cx, 15, 4, 4, 6, '#6f4518');
     px(cx, 15, 4, 4, 2, '#f8f9fa');
-    px(cx, 17, 1, 1, 4, '#52b788'); // straw
-    px(cx, 22, 7, 7, 3, '#dda15e'); // kaya toast!
+    px(cx, 17, 1, 1, 4, '#52b788');
+    px(cx, 22, 7, 7, 3, '#dda15e');
   });
 
-  return { hawker_cart, gas_tank, crate, trishaw, kopitiam_set };
+  // Kek Lok Si Golden Incense Urn!
+  const incense_urn = bakeSprite(34, 36, (cx) => {
+    px(cx, 8, 28, 4, 6, '#854d0e');
+    px(cx, 22, 28, 4, 6, '#854d0e');
+    shadedBall(cx, 17, 20, 10, ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff']);
+    px(cx, 4, 14, 4, 8, '#eab308');
+    px(cx, 26, 14, 4, 8, '#eab308');
+    px(cx, 14, 4, 2, 8, '#d62828');
+    px(cx, 18, 3, 2, 9, '#d62828');
+  });
+
+  // Bayan Lepas Cryo Nitrogen Tank!
+  const cryo_vat = bakeSprite(24, 36, (cx) => {
+    shadedCylinder(cx, 4, 6, 16, 26, ['#083344', '#0e7490', '#06b6d4', '#67e8f9', '#ffffff']);
+    px(cx, 3, 4, 18, 4, '#475569');
+    px(cx, 3, 30, 18, 4, '#475569');
+    px(cx, 8, 15, 8, 6, '#fef08a');
+  });
+
+  // Balik Pulau Interactive Durian Tree!
+  const durian_tree = bakeSprite(56, 86, (cx) => {
+    shadedCylinder(cx, 22, 28, 12, 56, ['#2b190e', '#432818', '#6f4518', '#8b5e34', '#a47148']);
+    px(cx, 8, 28, 40, 6, '#432818');
+    const leaf = ['#081c15', '#1b4332', '#2d6a4f', '#52b788', '#95d5b2'];
+    shadedBall(cx, 16, 18, 13, leaf);
+    shadedBall(cx, 28, 14, 15, leaf);
+    shadedBall(cx, 40, 18, 13, leaf);
+    // Ripe giant durians ready to drop!
+    shadedBall(cx, 14, 37, 5, ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff']);
+    shadedBall(cx, 42, 37, 5, ['#31572c', '#4f772d', '#90a955', '#ecf39e', '#ffffff']);
+  });
+
+  return {
+    hawker_cart,
+    gas_tank,
+    crate,
+    trishaw,
+    kopitiam_set,
+    incense_urn,
+    cryo_vat,
+    durian_tree
+  };
 }
 
 function bakeEnemySprites() {
-  // 1. Mars Squid Alien Head (normal purple vs poisoned green!)
   const makeMarsHead = (poisoned, flash) =>
     bakeSprite(26, 26, (cx) => {
       const ramp = flash
@@ -291,14 +382,12 @@ function bakeEnemySprites() {
         : ['#3c096c', '#5a189a', '#7b2cbf', '#c77dff', '#f3d5ff'];
       shadedBall(cx, 13, 13, 10, ramp, -0.4, -0.6);
       if (!flash) {
-        // Wrinkled alien cerebral grooves!
         px(cx, 7, 8, 10, 1, ramp[0]);
         px(cx, 6, 12, 11, 1, ramp[0]);
-        px(cx, 8, 6, 3, 2, ramp[4]); // wet specular brain shine!
+        px(cx, 8, 6, 3, 2, ramp[4]);
       }
     });
 
-  // 2. UFO Saucer
   const makeUfo = (flash, poisoned) =>
     bakeSprite(44, 26, (cx) => {
       const domeRamp = flash
@@ -306,22 +395,19 @@ function bakeEnemySprites() {
         : ['#0077b6', '#00b4d8', '#90e0ef', '#caf0f8', '#ffffff'];
       shadedBall(cx, 22, 11, 9, domeRamp, -0.4, -0.6);
       if (!flash) {
-        // Little green alien pilot silhouette inside glass dome!
         shadedBall(cx, 22, 11, 4, ['#1b4332', '#2d6a4f', '#52b788', '#95d5b2', '#d8f3dc']);
         dot(cx, 21, 11, '#111');
         dot(cx, 23, 11, '#111');
       }
-      // Metallic riveted saucer chassis
       const hullMain = flash ? '#fff' : poisoned ? '#84cc16' : '#6c757d';
       const hullDark = flash ? '#fff' : '#343a40';
       const hullHi = flash ? '#fff' : '#dee2e6';
       px(cx, 3, 13, 38, 6, hullMain);
       px(cx, 6, 12, 32, 2, hullHi);
       px(cx, 5, 17, 34, 3, hullDark);
-      px(cx, 14, 20, 16, 3, '#ff006e'); // underside plasma emitter
+      px(cx, 14, 20, 16, 3, '#ff006e');
     });
 
-  // 3. Heavy Dieselpunk Alien Crab-Tank Chassis!
   const makeCrabChassis = (flash, poisoned) =>
     bakeSprite(52, 38, (cx) => {
       const ramp = flash
@@ -330,33 +416,23 @@ function bakeEnemySprites() {
         ? ['#2b4c08', '#4d7c0f', '#65a30d', '#a3e635', '#ecfccb']
         : ['#1d2029', '#343a40', '#495057', '#8d99ae', '#edf2f4'];
 
-      // Twin rear diesel/plasma exhaust stacks
       px(cx, 36, 2, 5, 10, ramp[1]);
       px(cx, 42, 4, 5, 8, ramp[1]);
-
-      // Heavy armored dome & hull
       shadedBall(cx, 26, 20, 15, ramp, -0.45, -0.55);
       px(cx, 6, 16, 40, 16, ramp[2]);
       px(cx, 8, 14, 36, 3, ramp[3]);
       px(cx, 6, 28, 40, 4, ramp[0]);
 
       if (!flash) {
-        // SNK Yellow-Black Hazard Stripes along lower skirt!
         for (let hx = 8; hx < 42; hx += 6) {
           px(cx, hx, 28, 3, 3, '#ffbe0b');
           px(cx, hx + 3, 28, 3, 3, '#140f1d');
         }
-        // Steel rivets
-        for (let rx = 10; rx <= 42; rx += 8) {
-          dot(cx, rx, 16, ramp[4]);
-          dot(cx, rx, 17, ramp[0]);
-        }
-        // Glowing Cyclops Cannon Lens!
         shadedBall(cx, 16, 22, 5, ['#590d22', '#a4133c', '#ff0054', '#ffbe0b', '#ffffff']);
       }
     });
 
-  // 4. Colossal Biomechanical Kraken-Mothership Boss Hull!
+  // Stage 1 Boss: Mother-Kraken MK-Penang
   const makeBossHull = (flash, poisoned) =>
     bakeSprite(118, 76, (cx) => {
       const hullRamp = flash
@@ -365,35 +441,145 @@ function bakeEnemySprites() {
         ? ['#1b4332', '#2d6a4f', '#52b788', '#95d5b2', '#ffffff']
         : ['#10002b', '#240046', '#3c096c', '#7b2cbf', '#e0aaff'];
 
-      // Upper Pressurized Glass Brain-Vat!
       shadedBall(cx, 59, 24, 20, ['#03045e', '#0077b6', '#00b4d8', '#90e0ef', '#ffffff'], -0.4, -0.6);
       if (!flash) {
-        // Giant pulsating alien brain floating inside the tank!
         shadedBall(cx, 59, 25, 13, ['#590d22', '#a4133c', '#f72585', '#ff758f', '#ffffff'], -0.3, -0.5);
         px(cx, 51, 23, 16, 1, '#590d22');
         px(cx, 53, 27, 12, 1, '#590d22');
       }
-
-      // Colossal Armored Saucer Hull
       px(cx, 12, 34, 94, 26, hullRamp[2]);
       px(cx, 4, 40, 110, 16, hullRamp[1]);
       px(cx, 16, 32, 86, 5, hullRamp[3]);
-      px(cx, 22, 32, 42, 2, hullRamp[4]); // top armor sheen
+      px(cx, 22, 32, 42, 2, hullRamp[4]);
       px(cx, 14, 56, 90, 6, hullRamp[0]);
-
       if (!flash) {
-        // Armor seam panels + rivets + warning vents
-        for (let rx = 18; rx < 102; rx += 14) {
-          px(cx, rx, 35, 1, 22, hullRamp[0]);
-          dot(cx, rx + 3, 37, hullRamp[4]);
-          dot(cx, rx + 3, 53, hullRamp[4]);
-        }
-        // Flanking green bio-plasma vents
         shadedBall(cx, 24, 47, 5, ['#1b4332', '#38b000', '#70e000', '#ccff33', '#ffffff']);
         shadedBall(cx, 94, 47, 5, ['#1b4332', '#38b000', '#70e000', '#ccff33', '#ffffff']);
-
-        // Central Menacing Armored Cyclops Laser Eye!
         shadedBall(cx, 59, 47, 11, ['#10002b', '#590d22', '#ff0054', '#ffbe0b', '#ffffff'], -0.2, -0.3);
+      }
+    });
+
+  // Stage 2 Boss Head: Mecha-Naga Pagoda Serpent!
+  const makeNagaHead = (flash) =>
+    bakeSprite(64, 52, (cx) => {
+      const ramp = flash
+        ? ['#fff', '#fff', '#fff', '#fff', '#fff']
+        : ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff'];
+      // Swept Golden Dragon Horns!
+      px(cx, 36, 4, 22, 6, ramp[3]);
+      px(cx, 44, 10, 16, 5, ramp[2]);
+      // Armored Serpent Skull & Snout
+      shadedBall(cx, 28, 26, 16, ramp, -0.4, -0.6);
+      px(cx, 6, 20, 26, 14, ramp[2]);
+      px(cx, 8, 18, 20, 4, ramp[3]);
+      // Roaring Plasma Maw + Fangs!
+      px(cx, 8, 32, 22, 10, '#590d22');
+      px(cx, 10, 32, 3, 5, '#ffffff');
+      px(cx, 18, 32, 3, 4, '#ffffff');
+      if (!flash) {
+        shadedBall(cx, 20, 23, 5, ['#1b4332', '#38b000', '#70e000', '#ccff33', '#ffffff']);
+      }
+    });
+
+  // Stage 3 Boss: Wafer Overlord 9000 Core!
+  const makeWaferBoss = (flash) =>
+    bakeSprite(108, 78, (cx) => {
+      const ramp = flash
+        ? ['#fff', '#fff', '#fff', '#fff', '#fff']
+        : ['#0d1b2a', '#1b263b', '#415a77', '#778da9', '#e0e1dd'];
+      px(cx, 16, 12, 76, 54, ramp[2]);
+      px(cx, 10, 20, 88, 38, ramp[1]);
+      if (!flash) {
+        // Giant Iridescent Silicon Wafer Disc in Center!
+        shadedBall(cx, 54, 39, 22, ['#240046', '#3a0ca3', '#4361ee', '#4cc9f0', '#ffffff']);
+        // Etched circuit grid lines on wafer
+        for (let gx = 38; gx <= 70; gx += 8) px(cx, gx, 22, 1, 34, '#f72585');
+        for (let gy = 24; gy <= 54; gy += 8) px(cx, 36, gy, 36, 1, '#72efdd');
+        shadedBall(cx, 54, 39, 8, ['#590d22', '#d00000', '#ff0054', '#ffbe0b', '#ffffff']);
+      }
+    });
+
+  // Stage 4 Boss: Dreadnought Belacan-X Warship!
+  const makeLeviathanBoss = (flash) =>
+    bakeSprite(124, 82, (cx) => {
+      const ramp = flash
+        ? ['#fff', '#fff', '#fff', '#fff', '#fff']
+        : ['#0d1b2a', '#1d3557', '#457b9d', '#a8dadc', '#ffffff'];
+      // Naval Conning Tower, Armored Bridge Windows & Radar Mast
+      px(cx, 54, 8, 40, 26, ramp[2]);
+      px(cx, 58, 12, 22, 6, flash ? '#fff' : '#00f5d4');
+      px(cx, 68, 0, 6, 10, '#ffbe0b');
+      px(cx, 62, 2, 18, 3, '#e63946');
+      // Heavy Sloped Battleship Hull + Bio-Crab Prow!
+      px(cx, 10, 32, 106, 38, ramp[1]);
+      px(cx, 16, 28, 94, 8, ramp[2]);
+      px(cx, 18, 28, 56, 2, ramp[3]);
+      if (!flash) {
+        // SNK Yellow-Black Hazard Deck Stripe & Armor Seams!
+        for (let hx = 16; hx < 108; hx += 8) {
+          px(cx, hx, 36, 4, 4, '#ffbe0b');
+          px(cx, hx + 4, 36, 4, 4, '#140f1d');
+          dot(cx, hx + 2, 46, ramp[3]);
+        }
+        // Twin Naval Turret Barrels pointing left!
+        shadedCylinder(cx, 2, 20, 38, 7, ['#212529', '#343a40', '#6c757d', '#adb5bd', '#ffffff'], true);
+        shadedCylinder(cx, 4, 42, 34, 8, ['#212529', '#343a40', '#6c757d', '#adb5bd', '#ffffff'], true);
+        // Menacing Crimson Bio-Pincer Ram at Bow!
+        shadedBall(cx, 16, 56, 9, ['#590d22', '#9b2226', '#e63946', '#ff758f', '#ffffff']);
+        // Glowing Abyssal Torpedo Ports
+        for (const tx of [42, 66, 90]) {
+          shadedBall(cx, tx, 56, 6, ['#590d22', '#9b2226', '#ff0054', '#ffbe0b', '#ffffff']);
+        }
+      }
+    });
+
+  // Stage 5 Final Boss: Emperor Zorgon!
+  const makeEmperorBoss = (flash, mutated) =>
+    bakeSprite(122, 92, (cx) => {
+      const armorRamp = flash
+        ? ['#fff', '#fff', '#fff', '#fff', '#fff']
+        : mutated
+        ? ['#1e3518', '#4d7c0f', '#84cc16', '#fde047', '#ffffff']
+        : ['#10002b', '#3c096c', '#7b2cbf', '#c77dff', '#ffffff'];
+      const goldRamp = flash
+        ? ['#fff', '#fff', '#fff', '#fff', '#fff']
+        : ['#713f12', '#a16207', '#eab308', '#fde047', '#ffffff'];
+
+      // Sweeping Imperial Hover-Throne Wings & Spires!
+      px(cx, 6, 36, 110, 18, armorRamp[1]);
+      px(cx, 12, 32, 98, 8, goldRamp[2]);
+      px(cx, 16, 54, 90, 20, armorRamp[0]);
+      // Ribbed Golden Chest Armor Plates
+      for (let ry = 40; ry <= 64; ry += 6) {
+        px(cx, 32, ry, 58, 4, armorRamp[2]);
+        px(cx, 36, ry + 1, 50, 2, goldRamp[3]);
+      }
+
+      // Colossal Spiked Pauldrons (Left & Right)
+      shadedBall(cx, 24, 44, 16, armorRamp, -0.4, -0.5);
+      shadedBall(cx, 98, 44, 16, armorRamp, -0.4, -0.5);
+      px(cx, 8, 28, 10, 6, goldRamp[3]);
+      px(cx, 104, 28, 10, 6, goldRamp[3]);
+
+      // Horned Alien Warlord Head + Golden Durian Crown!
+      shadedBall(cx, 61, 26, 16, armorRamp, -0.35, -0.55);
+      px(cx, 43, 6, 36, 8, goldRamp[2]);
+      px(cx, 45, 1, 6, 7, goldRamp[3]);
+      px(cx, 58, 0, 6, 9, '#ff0054');
+      px(cx, 71, 1, 6, 7, goldRamp[3]);
+
+      if (!flash) {
+        // Three Fierce Slanted Emperor Eyes + Snarling Fangs!
+        px(cx, 49, 23, 8, 4, '#ffbe0b');
+        px(cx, 65, 23, 8, 4, '#ffbe0b');
+        px(cx, 58, 17, 6, 4, '#ff0054');
+        px(cx, 52, 31, 18, 5, '#590d22');
+        for (let fx = 54; fx <= 66; fx += 4) px(cx, fx, 31, 2, 3, '#ffffff');
+
+        // Pulsating Core Reactor in Chest + Thruster Nozzles Below!
+        shadedBall(cx, 61, 54, 11, ['#590d22', '#d00000', '#ff0054', '#fde047', '#ffffff']);
+        shadedBall(cx, 38, 74, 7, ['#03045e', '#0077b6', '#00b4d8', '#90e0ef', '#ffffff']);
+        shadedBall(cx, 84, 74, 7, ['#03045e', '#0077b6', '#00b4d8', '#90e0ef', '#ffffff']);
       }
     });
 
@@ -409,38 +595,116 @@ function bakeEnemySprites() {
     crabFlash: makeCrabChassis(true, false),
     bossNormal: makeBossHull(false, false),
     bossPoison: makeBossHull(false, true),
-    bossFlash: makeBossHull(true, false)
+    bossFlash: makeBossHull(true, false),
+    nagaNormal: makeNagaHead(false),
+    nagaFlash: makeNagaHead(true),
+    waferNormal: makeWaferBoss(false),
+    waferFlash: makeWaferBoss(true),
+    leviathanNormal: makeLeviathanBoss(false),
+    leviathanFlash: makeLeviathanBoss(true),
+    emperorNormal: makeEmperorBoss(false, false),
+    emperorMutated: makeEmperorBoss(false, true),
+    emperorFlash: makeEmperorBoss(true, false)
   };
 }
 
 export function getArtCache() {
   if (cache) return cache;
+  const varieties = ['kampung', 'musang', 'bio', 'redprawn', 'blackthorn', 'bamboo'];
+  const durians = {};
+  for (const v of varieties) {
+    durians[v] = bakeDurianSprite(v, false);
+    durians[`${v}_big`] = bakeDurianSprite(v, true);
+  }
+  const specialExp = bakeSpecialExplosionSets();
   cache = {
-    durians: {
-      kampung: bakeDurianSprite('kampung', false),
-      musang: bakeDurianSprite('musang', false),
-      bio: bakeDurianSprite('bio', false),
-      redprawn: bakeDurianSprite('redprawn', false),
-      kampung_big: bakeDurianSprite('kampung', true),
-      musang_big: bakeDurianSprite('musang', true),
-      bio_big: bakeDurianSprite('bio', true),
-      redprawn_big: bakeDurianSprite('redprawn', true)
-    },
+    durians,
     chains: bakeChainLinks(),
     heroHeads: bakeHeroHeads(),
+    vehicles: bakeVehicleSprites(),
     props: bakePropSprites(),
     enemies: bakeEnemySprites(),
     explosions: bakeExplosionFrames(),
+    thermobaricExplosions: specialExp.thermobaric,
+    cryoExplosions: specialExp.cryo,
     debris: bakeDebrisSprites()
   };
   return cache;
 }
 
 // ============================================================================
-// DYNAMIC ARTICULATED CHARACTER RENDERERS
+// DYNAMIC ARTICULATED RENDERERS (HEROES, VEHICLES, ENEMIES, BOSSES, SHOP)
 // ============================================================================
 
 export function drawHero(ctx, p, time, isAttacking = false) {
+  const heroId = p.heroId || 'ah_keong';
+  const hdSpr = hdAssets.sprites[`hero_${heroId}`];
+
+  if (hdSpr && hdSpr.normal) {
+    ctx.save();
+    ctx.translate(Math.round(p.x), Math.round(p.y));
+
+    if (p.invuln > 0 && Math.floor(time * 24) % 2 === 0) {
+      ctx.globalAlpha = 0.5;
+    }
+
+    // High-visibility dark ground contact shadow!
+    pxRect(ctx, -13, -2, 26, 4, 'rgba(0, 0, 0, 0.55)');
+
+    if (p.shield > 0) {
+      ctx.strokeStyle = 'rgba(114, 239, 221, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, -24, 25 + Math.sin(time * 10) * 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const fat = p.overheatTimer > 0;
+    const moving = Math.abs(p.vx || 0) > 8 && p.onGround;
+    const hop = moving ? Math.abs(Math.sin(time * 17)) * 3.5 : Math.sin(time * 4) * 0.8;
+    const tilt = isAttacking ? 0.09 : moving ? Math.sin(time * 17) * 0.06 : 0;
+
+    if (fat) {
+      ctx.fillStyle =
+        heroId === 'mei_ling'
+          ? 'rgba(255, 80, 30, 0.34)'
+          : heroId === 'anand'
+          ? 'rgba(56, 218, 245, 0.34)'
+          : 'rgba(255, 190, 11, 0.34)';
+      ctx.beginPath();
+      ctx.arc(0, -24, 24 + Math.sin(time * 24) * 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.save();
+    ctx.scale(p.facing || 1, 1);
+    ctx.translate(isAttacking ? 2.5 : 0, -hop);
+    ctx.rotate(tilt);
+    if (fat) ctx.scale(1.24, 1.08);
+    else if (p.eatAnim > 0) ctx.scale(1.12, 0.94);
+
+    const img = hdSpr.normal;
+    const dw = img.width * 0.5;
+    const dh = img.height * 0.5;
+    ctx.drawImage(img, -dw * 0.5, -dh + 1, dw, dh);
+    ctx.restore();
+
+    // Unmistakable Overhead Arcade Player Locator Tag (1P / 2P) during gameplay!
+    if (!p.isPreview) {
+      const tagY = -54 - Math.round(Math.sin(time * 7) * 1.5);
+      const tagCol = p.playerIndex === 1 ? '#72efdd' : '#ffd166';
+      pxRect(ctx, -8, tagY - 7, 16, 8, 'rgba(14, 9, 24, 0.85)');
+      ctx.fillStyle = tagCol;
+      ctx.font = 'bold 6px monospace';
+      ctx.fillText(p.playerIndex === 1 ? '2P' : '1P', -5, tagY - 1);
+      pxRect(ctx, -2, tagY + 1, 4, 2, tagCol);
+      pxRect(ctx, -1, tagY + 3, 2, 1, tagCol);
+    }
+
+    ctx.restore();
+    return;
+  }
+
   const art = getArtCache();
   ctx.save();
   ctx.translate(Math.round(p.x), Math.round(p.y));
@@ -449,10 +713,19 @@ export function drawHero(ctx, p, time, isAttacking = false) {
     ctx.globalAlpha = 0.45;
   }
 
+  // Peranakan Shield Barrier Bubble!
+  if (p.shield > 0) {
+    ctx.strokeStyle = 'rgba(114, 239, 221, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, -20, 21 + Math.sin(time * 10) * 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   const fat = p.overheatTimer > 0;
+  ctx.save();
   ctx.scale(p.facing, 1);
 
-  // Ground contact shadow
   pxRect(ctx, -11, -2, 22, 4, 'rgba(0,0,0,0.42)');
 
   const moving = Math.abs(p.vx) > 8 && p.onGround;
@@ -462,95 +735,258 @@ export function drawHero(ctx, p, time, isAttacking = false) {
   const liftR = moving ? Math.max(0, Math.cos(phase) * 4) : 0;
   const bob = moving ? Math.abs(Math.cos(phase)) * 2 : Math.sin(time * 4) * 0.6;
 
-  // Fiery golden aura in Fat Marco "Super Jelak" mode!
   if (fat) {
     const f = Math.sin(time * 28) * 2;
-    pxRect(ctx, -16, -42 + f, 32, 40, 'rgba(255, 140, 20, 0.25)');
+    const auraCol =
+      heroId === 'mei_ling'
+        ? 'rgba(255, 60, 40, 0.30)'
+        : heroId === 'anand'
+        ? 'rgba(56, 189, 248, 0.30)'
+        : 'rgba(255, 140, 20, 0.25)';
+    pxRect(ctx, -16, -42 + f, 32, 40, auraCol);
   }
 
-  // Back Leg + Penang Flip-Flop (with dark outline!)
+  const legSkin = heroId === 'anand' ? '#9c5a34' : heroId === 'mei_ling' ? '#f2c6a0' : '#e09f6d';
   const bx = Math.round(-5 - stride);
   const by = Math.round(-12 - liftL);
   pxRect(ctx, bx - 1, by - 1, 7, 11, '#140f1d');
-  pxRect(ctx, bx, by, 5, 9, '#b87a4e');
+  pxRect(ctx, bx, by, 5, 9, legSkin);
   pxRect(ctx, bx - 1, by + 9, 9, 3, '#140f1d');
   pxRect(ctx, bx, by + 10, 7, 2, '#2a9d8f');
 
-  // Front Leg + Penang Flip-Flop
   const fx = Math.round(1 + stride);
   const fy = Math.round(-12 - liftR);
   pxRect(ctx, fx - 1, fy - 1, 7, 11, '#140f1d');
-  pxRect(ctx, fx, fy, 5, 9, '#e09f6d');
-  pxRect(ctx, fx + 3, fy, 2, 9, '#f3ba8c');
+  pxRect(ctx, fx, fy, 5, 9, legSkin);
   pxRect(ctx, fx - 1, fy + 9, 9, 3, '#140f1d');
   pxRect(ctx, fx, fy + 10, 7, 2, '#52b788');
 
-  // Batik Shorts + Leather Belt + Outlined Torso!
   const tw = fat ? 22 : 14;
   const tx = fat ? -11 : -7;
   const ty = Math.round(-29 - bob);
 
-  // Outer silhouette black outline around shorts & torso
   pxRect(ctx, tx - 1, ty - 1, tw + 2, 19, '#140f1d');
 
-  // Nanyang Batik Shorts
-  pxRect(ctx, tx, ty + 11, tw, 6, '#1d3557');
-  pxRect(ctx, tx + 2, ty + 12, 3, 3, '#e9c46a');
-  pxRect(ctx, tx + tw - 5, ty + 13, 3, 2, '#e76f51');
-  // Belt + Brass Buckle
-  pxRect(ctx, tx, ty + 10, tw, 2, '#3d2516');
-  pxRect(ctx, 0, ty + 10, 4, 2, '#ffd166');
-
-  // White Kopitiam Singlet with 3-tone cloth folds!
-  pxRect(ctx, tx, ty, tw, 10, '#e9ecef');
-  pxRect(ctx, tx, ty, 3, 10, '#adb5bd'); // back shadow
-  pxRect(ctx, tx + 4, ty + 1, tw - 6, 8, '#ffffff');
-  if (fat) {
-    // Hilarious round durian-stuffed belly peeking out!
-    pxRect(ctx, -8, ty + 5, 17, 6, '#e09f6d');
-    pxRect(ctx, -5, ty + 6, 12, 4, '#f3ba8c');
-    dot(ctx, 3, ty + 8, '#9b5835'); // belly button!
+  // Outfit by Hero!
+  if (heroId === 'mei_ling') {
+    // Crimson Hawker Chef Tunic & Gold Apron!
+    pxRect(ctx, tx, ty + 11, tw, 6, '#3d405b');
+    pxRect(ctx, tx, ty, tw, 11, '#d62828');
+    pxRect(ctx, tx + 3, ty + 4, tw - 5, 12, '#ffd166'); // golden chef apron!
+    // Back-slung black iron wok!
+    if (!isAttacking) {
+      pxRect(ctx, tx - 4, ty + 1, 4, 11, '#212529');
+    }
+  } else if (heroId === 'anand') {
+    // Mamak Teal Sarong + Saffron Vest!
+    pxRect(ctx, tx, ty + 10, tw, 7, '#0077b6');
+    pxRect(ctx, tx + 2, ty + 12, tw - 4, 2, '#ffd166');
+    pxRect(ctx, tx, ty, tw, 10, '#f8f9fa');
+    pxRect(ctx, tx, ty, 5, 10, '#f59e0b');
   } else {
-    // Muscular tanned shoulder strap cutout
-    pxRect(ctx, -4, ty + 1, 4, 4, '#e09f6d');
+    // Ah Keong: Batik Shorts + White Kopitiam Singlet
+    pxRect(ctx, tx, ty + 11, tw, 6, '#1d3557');
+    pxRect(ctx, tx + 2, ty + 12, 3, 3, '#e9c46a');
+    pxRect(ctx, tx + tw - 5, ty + 13, 3, 2, '#e76f51');
+    pxRect(ctx, tx, ty + 10, tw, 2, '#3d2516');
+    pxRect(ctx, 0, ty + 10, 4, 2, '#ffd166');
+    pxRect(ctx, tx, ty, tw, 10, '#e9ecef');
+    pxRect(ctx, tx + 4, ty + 1, tw - 6, 8, '#ffffff');
+    if (fat) {
+      pxRect(ctx, -8, ty + 5, 17, 6, '#e09f6d');
+      pxRect(ctx, -5, ty + 6, 12, 4, '#f3ba8c');
+      dot(ctx, 3, ty + 8, '#9b5835');
+    }
   }
 
-  // Flowing Red Headband Ribbon Tails behind head!
+  // Flowing Headband Ribbon Tails
+  const ribbonCol = heroId === 'anand' ? '#00b4d8' : '#d62828';
   const wave1 = Math.round(Math.sin(time * 15) * 2);
   const wave2 = Math.round(Math.cos(time * 15) * 3);
   pxRect(ctx, -14, ty - 11 + wave1, 8, 4, '#140f1d');
-  pxRect(ctx, -13, ty - 10 + wave1, 7, 2, '#d62828');
+  pxRect(ctx, -13, ty - 10 + wave1, 7, 2, ribbonCol);
   pxRect(ctx, -19, ty - 10 + wave2, 6, 4, '#140f1d');
-  pxRect(ctx, -18, ty - 9 + wave2, 5, 2, '#9b2226');
+  pxRect(ctx, -18, ty - 9 + wave2, 5, 2, ribbonCol);
 
-  // Baked Expressive SNK Head!
-  const headSprite =
-    p.eatAnim > 0
-      ? art.heroHeads.eat
-      : isAttacking
-      ? art.heroHeads.roar
-      : art.heroHeads.normal;
+  const headSet = art.heroHeads[heroId] || art.heroHeads.ah_keong;
+  const headSprite = p.eatAnim > 0 ? headSet.eat : isAttacking ? headSet.roar : headSet.normal;
   ctx.drawImage(headSprite, -11, ty - 18);
 
-  // Muscular Front Arm + Bracer gripping iron chain handle!
   const armReach = isAttacking ? 4 : 0;
   pxRect(ctx, -1 + armReach, ty + 2, 10, 6, '#140f1d');
-  pxRect(ctx, 0 + armReach, ty + 3, 6, 4, '#e09f6d');
-  pxRect(ctx, 1 + armReach, ty + 3, 4, 2, '#f3ba8c');
-  pxRect(ctx, 5 + armReach, ty + 3, 3, 4, '#9b2226'); // wrist sweatband!
-  pxRect(ctx, 7 + armReach, ty + 2, 3, 5, '#ced4da'); // iron handle
+  pxRect(ctx, 0 + armReach, ty + 3, 6, 4, legSkin);
+  pxRect(ctx, 5 + armReach, ty + 3, 3, 4, ribbonCol);
+  pxRect(ctx, 7 + armReach, ty + 2, 3, 5, '#ced4da');
+
+  ctx.restore(); // unflip before drawing 1P/2P badge!
+
+  if (p.playerIndex === 1) {
+    ctx.fillStyle = '#72efdd';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText('2P', -5, -49);
+  }
+  ctx.restore();
+}
+
+export function drawVehicle(ctx, v, time, rider = null) {
+  const hdKey = v.type === 'wok_mech' ? 'vehicle_wokmech' : 'vehicle_trishaw';
+  const hdVeh = hdAssets.sprites[hdKey];
+
+  if (hdVeh && hdVeh.normal) {
+    ctx.save();
+    ctx.translate(Math.round(v.x), Math.round(v.y));
+
+    pxRect(ctx, -30, -2, 60, 5, 'rgba(0,0,0,0.55)');
+
+    if (!rider && v.hp > 0) {
+      const bounce = Math.round(Math.sin(time * 9) * 3);
+      pxRect(ctx, -23, -64 + bounce, 46, 12, 'rgba(14, 9, 24, 0.92)');
+      pxRect(ctx, -23, -64 + bounce, 46, 2, '#ffd166');
+      ctx.fillStyle = Math.floor(time * 6) % 2 === 0 ? '#ffd166' : '#a3e635';
+      ctx.font = 'bold 8px monospace';
+      ctx.fillText('RIDE [F]', -19, -55 + bounce);
+    }
+
+    ctx.save();
+    ctx.scale(v.facing || 1, 1);
+    const moving = Math.abs(v.vx || 0) > 8;
+    const rumble = rider ? Math.sin(time * (v.type === 'wok_mech' ? 16 : 34)) * (moving ? 2.2 : 0.8) : 0;
+
+    if (v.type === 'wok_mech' && !v.onGround) {
+      pxRect(ctx, -22, -18, 10, 16, '#ff9f1c');
+      pxRect(ctx, -19, -15, 5, 11, '#ffffff');
+    }
+
+    const spr = v.hitFlash > 0 ? hdVeh.flash : hdVeh.normal;
+    const dw = spr.width * 0.5;
+    const dh = spr.height * 0.5;
+    ctx.drawImage(spr, -dw * 0.5, -dh + 2 - rumble, dw, dh);
+    ctx.restore();
+
+    // Articulated 360° SNK Swivel Vulcan / Flame Turret Barrel & Directional Muzzle Flash!
+    if (rider) {
+      const aim = v.aimAngle !== undefined ? v.aimAngle : (v.facing || 1) > 0 ? 0 : Math.PI;
+      const recoil = v.muzzleTimer > 0 ? -3 : 0;
+      ctx.save();
+      ctx.translate(0, -30 - rumble);
+      ctx.rotate(aim);
+
+      // Swivel Turret Mount + Twin Brass Vulcan / Flame Barrels
+      pxRect(ctx, -5, -5, 10, 10, '#140f1d');
+      pxRect(ctx, -4, -4, 8, 8, '#495057');
+      pxRect(ctx, 2 + recoil, -4, 22, 8, '#140f1d');
+      pxRect(
+        ctx,
+        3 + recoil,
+        -3,
+        20,
+        2.5,
+        v.type === 'wok_mech' ? '#ff9f1c' : '#eab308'
+      );
+      pxRect(
+        ctx,
+        3 + recoil,
+        0.5,
+        20,
+        2.5,
+        v.type === 'wok_mech' ? '#fb5607' : '#fde047'
+      );
+      pxRect(ctx, 18 + recoil, -4.5, 3, 9, '#adb5bd');
+
+      if (v.muzzleTimer > 0) {
+        pxRect(ctx, 24, -5, 13, 10, '#fff3b0');
+        pxRect(ctx, 27, -2.5, 15, 5, '#ff9f1c');
+      }
+      ctx.restore();
+
+      // Overhead 1P / 2P Locator Tag on Mounted Vehicle!
+      const tagY = -64 - Math.round(Math.sin(time * 7) * 1.5);
+      const tagCol = rider.playerIndex === 1 ? '#72efdd' : '#ffd166';
+      pxRect(ctx, -8, tagY - 7, 16, 8, 'rgba(14, 9, 24, 0.85)');
+      ctx.fillStyle = tagCol;
+      ctx.font = 'bold 6px monospace';
+      ctx.fillText(rider.playerIndex === 1 ? '2P' : '1P', -5, tagY - 1);
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  const art = getArtCache();
+  ctx.save();
+  ctx.translate(Math.round(v.x), Math.round(v.y));
+
+  if (v.hitFlash > 0) {
+    ctx.filter = 'brightness(2.2)';
+  }
+
+  pxRect(ctx, -28, -3, 56, 5, 'rgba(0,0,0,0.48)');
+
+  // Blinking "RIDE [F]" prompt when unoccupied!
+  if (!rider && v.hp > 0) {
+    const bounce = Math.round(Math.sin(time * 9) * 3);
+    pxRect(ctx, -21, -56 + bounce, 42, 11, 'rgba(20, 15, 29, 0.88)');
+    ctx.fillStyle = Math.floor(time * 6) % 2 === 0 ? '#ffd166' : '#a3e635';
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText('RIDE [F]', -18, -48 + bounce);
+  }
+
+  ctx.scale(v.facing || 1, 1);
+
+  if (v.type === 'trishaw_slug') {
+    const rumble = rider ? Math.round(Math.sin(time * 36) * 1) : 0;
+    // Draw rider peeking inside armed trishaw!
+    if (rider) {
+      const headSet = art.heroHeads[rider.heroId || 'ah_keong'] || art.heroHeads.ah_keong;
+      ctx.drawImage(headSet.roar, -10, -40 + rumble);
+    }
+    ctx.drawImage(art.vehicles.trishawHull, -32, -44 + rumble);
+
+    // Spinning spoked wheels!
+    for (const wx of [-16, 16]) {
+      pxRect(ctx, wx - 7, -14, 14, 14, '#140f1d');
+      pxRect(ctx, wx - 5, -12, 10, 10, '#dee2e6');
+      pxRect(ctx, wx - 3, -10, 6, 6, '#495057');
+    }
+    // Gatling muzzle flash when firing!
+    if (v.muzzleTimer > 0) {
+      pxRect(ctx, 34, -26 + rumble, 12, 8, '#fff3b0');
+      pxRect(ctx, 36, -24 + rumble, 14, 4, '#ff9f1c');
+    }
+  } else {
+    // Bipedal Wok-Mech Exosuit!
+    const moving = Math.abs(v.vx || 0) > 8;
+    const step = moving ? Math.sin(time * 14) * 6 : 0;
+    // Hydraulic Mech Legs
+    for (const side of [-1, 1]) {
+      const lx = Math.round(side * 8 + side * step);
+      pxRect(ctx, lx - 5, -18, 10, 18, '#140f1d');
+      pxRect(ctx, lx - 3, -16, 6, 14, '#6c757d');
+      pxRect(ctx, lx - 5, -4, 12, 4, '#ffbe0b');
+    }
+    // Jet thruster flames when airborne!
+    if (!v.onGround) {
+      pxRect(ctx, -18, -12, 8, 12, '#ff9f1c');
+      pxRect(ctx, -16, -10, 4, 8, '#ffffff');
+    }
+    const bob = moving ? Math.abs(Math.cos(time * 14)) * 2 : 0;
+    if (rider) {
+      const headSet = art.heroHeads[rider.heroId || 'ah_keong'] || art.heroHeads.ah_keong;
+      ctx.drawImage(headSet.roar, -8, -54 - bob);
+    }
+    ctx.drawImage(art.vehicles.wokMechTorso, -26, -50 - bob);
+  }
 
   ctx.restore();
 }
 
-export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, time) {
+export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, time, heroId = 'ah_keong') {
   const art = getArtCache();
   const handX = heroX + flail.handOffsetX;
   const handY = heroY - 24;
   const dx = flail.x - handX;
   const dy = flail.y - handY;
 
-  // Motion smear arc when swinging fast or spinning!
   if (flail.speed > 170 && flail.trail.length > 1) {
     for (let i = 0; i < flail.trail.length; i++) {
       const tr = flail.trail[i];
@@ -562,7 +998,15 @@ export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, t
     }
   }
 
-  // Draw 8 outlined metallic iron chain links
+  // Auntie Mei Ling's Blazing Wok Deflect Ring during spin!
+  if (heroId === 'mei_ling' && flail.state === 'spin') {
+    ctx.strokeStyle = 'rgba(255, 159, 28, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(Math.round(heroX), Math.round(heroY - 22), 46, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   const links = 8;
   for (let i = 1; i < links; i++) {
     const t = i / links;
@@ -577,13 +1021,25 @@ export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, t
 }
 
 export function drawDurianBall(ctx, x, y, variety, rotAngle, big = false) {
+  const hdDur = hdAssets.durians[variety.id];
+  if (hdDur) {
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y));
+    ctx.rotate(rotAngle);
+    const sc = big ? 0.62 : 0.44;
+    const dw = hdDur.width * sc;
+    const dh = hdDur.height * sc;
+    ctx.drawImage(hdDur, -dw * 0.5, -dh * 0.5, dw, dh);
+    ctx.restore();
+    return;
+  }
+
   const art = getArtCache();
   const key = big ? `${variety.id}_big` : variety.id;
   const spr = art.durians[key] || art.durians.kampung;
 
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
-  // Quantize rotation to 16 arcade angles so pixels stay razor crisp!
   const snapped = Math.round(rotAngle / (Math.PI / 8)) * (Math.PI / 8);
   ctx.rotate(snapped);
   ctx.drawImage(spr, -(spr.width >> 1), -(spr.height >> 1));
@@ -591,35 +1047,63 @@ export function drawDurianBall(ctx, x, y, variety, rotAngle, big = false) {
 }
 
 export function drawPOWUncle(ctx, pow, time) {
+  const hdPow = hdAssets.sprites.pow_uncle;
+  if (hdPow && hdPow.normal) {
+    ctx.save();
+    ctx.translate(Math.round(pow.x), Math.round(pow.y));
+    pxRect(ctx, -11, -2, 22, 4, 'rgba(0,0,0,0.5)');
+
+    const img = hdPow.normal;
+    const dw = img.width * 0.48;
+    const dh = img.height * 0.48;
+
+    if (pow.state === 'tied') {
+      const shiver = Math.round(Math.sin(time * 30) * 1);
+      ctx.drawImage(img, -dw * 0.5 + shiver, -dh + 1, dw, dh);
+      // Hemp rope coils around tied-up Uncle!
+      for (const ry of [-22, -18, -14]) {
+        pxRect(ctx, -9 + shiver, ry, 18, 2.5, '#140f1d');
+        pxRect(ctx, -8 + shiver, ry + 0.5, 16, 1.5, '#e9c46a');
+      }
+      if (Math.floor(time * 4) % 2 === 0) {
+        pxRect(ctx, -22, -52, 44, 10, 'rgba(14, 9, 24, 0.88)');
+        ctx.fillStyle = '#ffd166';
+        ctx.font = 'bold 8px monospace';
+        ctx.fillText('TOLONG!', -19, -44);
+      }
+    } else {
+      const hop = Math.abs(Math.sin(time * 16)) * 5;
+      ctx.drawImage(img, -dw * 0.5, -dh + 1 - hop, dw, dh);
+    }
+    ctx.restore();
+    return;
+  }
+
   ctx.save();
   ctx.translate(Math.round(pow.x), Math.round(pow.y));
   pxRect(ctx, -9, -2, 18, 3, 'rgba(0,0,0,0.42)');
 
   if (pow.state === 'tied') {
     const shiver = Math.round(Math.sin(time * 30) * 1);
-    // Outlined Checkered Sarong + Kopitiam Singlet
     pxRect(ctx, -7 + shiver, -26, 14, 25, '#140f1d');
     pxRect(ctx, -6 + shiver, -13, 12, 11, '#bc4749');
     pxRect(ctx, -4 + shiver, -11, 8, 3, '#f2e8cf');
     pxRect(ctx, -4 + shiver, -6, 8, 2, '#386641');
     pxRect(ctx, -6 + shiver, -24, 12, 11, '#f8edeb');
 
-    // Heavy Hemp Rope Coils + Knot!
     for (const ry of [-21, -18, -15]) {
       pxRect(ctx, -7 + shiver, ry, 14, 2, '#ddb892');
       pxRect(ctx, -6 + shiver, ry + 1, 12, 1, '#9c6644');
     }
 
-    // Expressive Penang Uncle Head (bushy white brows, mustache, panicked yelling mouth!)
     pxRect(ctx, -6 + shiver, -37, 13, 12, '#140f1d');
     pxRect(ctx, -5 + shiver, -36, 11, 10, '#d49a6a');
-    pxRect(ctx, -6 + shiver, -35, 3, 5, '#e9ecef'); // grey side hair tuft
-    pxRect(ctx, 1 + shiver, -34, 4, 1, '#ffffff');  // bushy white brow
-    pxRect(ctx, 2 + shiver, -33, 3, 2, '#140f1d');  // wide panicked eye
-    pxRect(ctx, 1 + shiver, -30, 5, 2, '#6c757d');  // uncle mustache
-    pxRect(ctx, 2 + shiver, -28, 3, 2, '#6a040f');  // yelling mouth!
+    pxRect(ctx, -6 + shiver, -35, 3, 5, '#e9ecef');
+    pxRect(ctx, 1 + shiver, -34, 4, 1, '#ffffff');
+    pxRect(ctx, 2 + shiver, -33, 3, 2, '#140f1d');
+    pxRect(ctx, 1 + shiver, -30, 5, 2, '#6c757d');
+    pxRect(ctx, 2 + shiver, -28, 3, 2, '#6a040f');
 
-    // Flying panic sweat drops!
     const sw = (time * 12) % 6;
     pxRect(ctx, -9 - sw, -36 - sw * 0.5, 2, 2, '#90e0ef');
     pxRect(ctx, 8 + sw, -35 - sw * 0.5, 2, 2, '#90e0ef');
@@ -632,19 +1116,16 @@ export function drawPOWUncle(ctx, pow, time) {
       ctx.fillText('TOLONG!', -18, -42);
     }
   } else {
-    // Freed! Joyful bounce + salute / high-knee Metal Slug sprint!
     const hop = pow.state === 'salute' ? Math.abs(Math.sin(time * 12)) * 5 : Math.abs(Math.sin(time * 22)) * 4;
     const yOff = Math.round(-hop);
     pxRect(ctx, -7, -26 + yOff, 14, 25, '#140f1d');
     pxRect(ctx, -6, -13 + yOff, 12, 11, '#bc4749');
     pxRect(ctx, -4, -10 + yOff, 8, 3, '#f2e8cf');
     pxRect(ctx, -6, -24 + yOff, 12, 11, '#f8edeb');
-    // Head smiling + Salute arm!
     pxRect(ctx, -6, -37 + yOff, 13, 12, '#140f1d');
     pxRect(ctx, -5, -36 + yOff, 11, 10, '#d49a6a');
     pxRect(ctx, 1, -30 + yOff, 5, 2, '#6c757d');
-    pxRect(ctx, 2, -28 + yOff, 3, 1, '#ffffff'); // happy grin!
-    // Raised thumbs-up / salute arm
+    pxRect(ctx, 2, -28 + yOff, 3, 1, '#ffffff');
     pxRect(ctx, 5, -33 + yOff, 6, 5, '#140f1d');
     pxRect(ctx, 6, -32 + yOff, 4, 3, '#d49a6a');
   }
@@ -653,25 +1134,130 @@ export function drawPOWUncle(ctx, pow, time) {
 }
 
 export function drawEnemy(ctx, e, time) {
+  const hdMap = {
+    mars_grunt: 'enemy_mars_grunt',
+    ufo: 'enemy_ufo',
+    crab_mech: 'enemy_crab_mech',
+    shield_brute: 'enemy_shield_brute',
+    jetpack_raider: 'enemy_jetpack',
+    mortar_bug: 'enemy_mortar_bug',
+    kamikaze_jelly: 'enemy_jelly',
+    sniper_drone: 'enemy_drone',
+    boss: 'boss_kraken',
+    boss_naga: 'boss_naga',
+    boss_wafer: 'boss_wafer',
+    boss_leviathan: 'boss_leviathan',
+    boss_emperor: 'boss_emperor'
+  };
+  const hdEntry = hdAssets.sprites[hdMap[e.type]];
+
+  if (hdEntry && hdEntry.normal) {
+    ctx.save();
+    ctx.translate(Math.round(e.x), Math.round(e.y));
+
+    const poisoned = e.poisonTimer > 0;
+    const frozen = e.freezeTimer > 0;
+    const flash = e.hitFlash > 0;
+    const isAir =
+      e.type === 'ufo' ||
+      e.type === 'jetpack_raider' ||
+      e.type === 'kamikaze_jelly' ||
+      e.type === 'sniper_drone' ||
+      e.type.startsWith('boss');
+
+    if (!isAir || e.type === 'boss_leviathan') {
+      pxRect(ctx, -(e.w * 0.45), -2, e.w * 0.9, 4, 'rgba(0,0,0,0.55)');
+    }
+
+    // Sniper drone visible red laser telegraph!
+    if (e.type === 'sniper_drone' && e.aimTelegraph > 0 && !frozen) {
+      ctx.save();
+      ctx.strokeStyle = Math.floor(time * 24) % 2 === 0 ? 'rgba(255, 0, 84, 0.9)' : 'rgba(255, 234, 0, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(Math.cos(e.aimAngle || Math.PI) * 260, -10 + Math.sin(e.aimAngle || Math.PI) * 260);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    let spr = hdEntry.normal;
+    if (flash) spr = hdEntry.flash;
+    else if (e.type === 'boss_emperor' && e.hp < e.maxHp * 0.65 && hdEntry.mutated) spr = hdEntry.mutated;
+    else if (poisoned) spr = hdEntry.poison;
+
+    const bob = frozen
+      ? 0
+      : isAir
+      ? Math.sin(time * 6 + (e.seed || 0)) * 3.5
+      : Math.abs(Math.sin(time * 12 + (e.seed || 0))) * 1.8;
+
+    ctx.save();
+    // All generated enemy/boss sprites face LEFT natively; flip when facing RIGHT (+1)!
+    const faceFlip = e.type === 'ufo' || e.type === 'kamikaze_jelly' ? 1 : (e.facing || -1) < 0 ? 1 : -1;
+    ctx.scale(faceFlip, 1);
+
+    const dw = spr.width * 0.5;
+    const dh = spr.height * 0.5;
+    // Align flying boss visual body center directly with its collision hitbox center (e.y - e.h * 0.5)!
+    const yAnchor =
+      e.type.startsWith('boss') && e.type !== 'boss_leviathan'
+        ? -(e.h * 0.5) - dh * 0.5 + bob
+        : -dh + 2 - bob;
+    ctx.drawImage(spr, -dw * 0.5, yAnchor, dw, dh);
+
+    if (poisoned && !flash) {
+      const tear = Math.floor(time * 20) % 5;
+      pxRect(ctx, -6, yAnchor + dh * 0.35 + tear, 2.5, 6, '#4cc9f0');
+      pxRect(ctx, 4, yAnchor + dh * 0.38 + tear, 2.5, 6, '#caf0f8');
+    }
+    ctx.restore();
+
+    if (e.type === 'boss_leviathan') {
+      for (let wx = -58; wx <= 48; wx += 14) {
+        const foam = Math.round(Math.sin(time * 10 + wx) * 2);
+        pxRect(ctx, wx, 2 + foam, 12, 4, '#caf0f8');
+      }
+    }
+
+    if (e.type === 'boss_emperor' && e.hp < e.maxHp * 0.65) {
+      for (const side of [-1, 1]) {
+        const ox = side * 62 + Math.cos(time * 4 + side) * 8;
+        const oy = -14 + Math.sin(time * 4 + side) * 12;
+        drawDurianBall(ctx, ox, oy, { id: 'blackthorn' }, time * 5, false);
+      }
+    }
+
+    if (frozen) {
+      const iw = Math.min(72, (e.w || 24) + 8);
+      const ih = Math.min(62, (e.h || 28) + 6);
+      ctx.fillStyle = 'rgba(103, 232, 249, 0.45)';
+      ctx.fillRect(-iw / 2, -ih, iw, ih);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
+    }
+
+    ctx.restore();
+    return;
+  }
+
   const art = getArtCache();
   ctx.save();
   ctx.translate(Math.round(e.x), Math.round(e.y));
 
   const poisoned = e.poisonTimer > 0;
+  const frozen = e.freezeTimer > 0;
   const flash = e.hitFlash > 0;
 
   if (e.type === 'mars_grunt') {
-    const wobble = Math.round(Math.sin(time * 12 + e.seed) * 2);
+    const wobble = frozen ? 0 : Math.round(Math.sin(time * 12 + e.seed) * 2);
     pxRect(ctx, -10, -2, 20, 4, 'rgba(0,0,0,0.42)');
+    ctx.scale(e.facing || -1, 1);
 
-    const dir = e.facing || -1;
-    ctx.scale(dir, 1);
-
-    // 4 Articulated Coiling Tentacles with Suction Cups!
     const tentBase = flash ? '#ffffff' : poisoned ? '#38b000' : '#5a189a';
     const tentHi = flash ? '#ffffff' : poisoned ? '#9ef01a' : '#9d4edd';
     for (let t = -2; t <= 1; t++) {
-      const wave = Math.round(Math.sin(time * 16 + t * 1.5 + e.seed) * 3);
+      const wave = frozen ? 0 : Math.round(Math.sin(time * 16 + t * 1.5 + e.seed) * 3);
       const tx = t * 5 + 2;
       pxRect(ctx, tx - 2, -13, 5, 11, '#140f1d');
       pxRect(ctx, tx - 1, -12, 3, 9, tentBase);
@@ -679,7 +1265,6 @@ export function drawEnemy(ctx, e, time) {
       pxRect(ctx, tx - 1 + wave, -4, 3, 3, tentHi);
     }
 
-    // Baked Glistening Wrinkled Alien Brain-Head!
     const head = flash
       ? art.enemies.marsFlash
       : poisoned
@@ -687,74 +1272,119 @@ export function drawEnemy(ctx, e, time) {
       : art.enemies.marsNormal;
     ctx.drawImage(head, -13, -34 + wobble);
 
-    // Big Expressive Yellow Mars-People Saucer Eyes!
     if (!flash) {
       pxRect(ctx, 1, -21 + wobble, 7, 6, '#140f1d');
       pxRect(ctx, 2, -20 + wobble, 5, 4, '#ffea00');
       pxRect(ctx, 4, -19 + wobble, 2, 2, '#140f1d');
-      // Raygun held forward
       pxRect(ctx, 5, -14 + wobble, 8, 4, '#140f1d');
       pxRect(ctx, 6, -13 + wobble, 6, 2, '#adb5bd');
       pxRect(ctx, 11, -14 + wobble, 2, 4, '#ff006e');
-
       if (poisoned) {
-        // Comical Gushing Pixel Tear Waterfalls when choking on Durian Gas!!
         const tear = Math.floor(time * 20) % 4;
         pxRect(ctx, 3, -16 + wobble, 3, 8, '#4cc9f0');
         pxRect(ctx, 2, -8 + wobble + tear, 2, 2, '#caf0f8');
       }
     }
+  } else if (e.type === 'jetpack_raider') {
+    // Airborne Jetpack Alien Commando!
+    ctx.scale(e.facing || -1, 1);
+    const jet = Math.floor(time * 24) % 2 === 0 ? '#00b4d8' : '#fef08a';
+    pxRect(ctx, -12, -26, 7, 14, '#140f1d');
+    pxRect(ctx, -11, -25, 5, 12, '#adb5bd');
+    pxRect(ctx, -11, -12, 5, 8, jet); // jet flame!
+    const head = flash ? art.enemies.marsFlash : poisoned ? art.enemies.marsPoison : art.enemies.marsNormal;
+    ctx.drawImage(head, -11, -36);
+    if (!flash) {
+      pxRect(ctx, 1, -24, 9, 5, '#00f5d4'); // cyber visor!
+      pxRect(ctx, 6, -15, 9, 4, '#ffbe0b'); // plasma carbine
+    }
+  } else if (e.type === 'shield_brute') {
+    // Heavy Armored Riot-Shield Goliath!
+    pxRect(ctx, -14, -2, 28, 4, 'rgba(0,0,0,0.45)');
+    ctx.scale(e.facing || -1, 1);
+    const col = flash ? '#fff' : poisoned ? '#65a30d' : '#4a4e69';
+    pxRect(ctx, -12, -38, 22, 36, '#140f1d');
+    pxRect(ctx, -10, -36, 18, 32, col);
+    pxRect(ctx, -6, -34, 12, 8, flash ? '#fff' : '#9d4edd');
+    pxRect(ctx, 2, -31, 4, 3, '#ffbe0b');
+    // Glowing Frontal Energy Riot Shield (unless broken!)
+    if ((e.shieldHp || 0) > 0) {
+      pxRect(ctx, 8, -38, 6, 36, '#140f1d');
+      pxRect(ctx, 9, -37, 4, 34, '#00f5d4');
+      pxRect(ctx, 11, -34, 2, 28, '#ffffff');
+    }
+  } else if (e.type === 'mortar_bug') {
+    // Bio-Plasma Bombardier Beetle!
+    pxRect(ctx, -16, -2, 32, 4, 'rgba(0,0,0,0.45)');
+    const pulse = Math.round(Math.sin(time * 10 + e.seed) * 2);
+    pxRect(ctx, -15, -24, 30, 20, '#140f1d');
+    pxRect(ctx, -13, -22, 26, 16, flash ? '#fff' : poisoned ? '#84cc16' : '#6a040f');
+    // Glowing dorsal plasma sac!
+    pxRect(ctx, -8, -30 - pulse, 16, 10, flash ? '#fff' : '#ff9e00');
+    pxRect(ctx, -5, -28 - pulse, 10, 6, '#fff3b0');
+    for (const lx of [-12, -4, 4, 12]) {
+      pxRect(ctx, lx - 1, -6, 3, 6, '#140f1d');
+    }
+  } else if (e.type === 'kamikaze_jelly') {
+    // Floating Spore Kamikaze Jellyfish (can be batted back like a pinball!)
+    const pulse = Math.round(Math.sin(time * 16 + e.seed) * 2);
+    const bodyCol = e.batted ? '#ffd166' : flash ? '#ffffff' : '#f72585';
+    pxRect(ctx, -11, -13 - pulse, 22, 16, '#140f1d');
+    pxRect(ctx, -9, -11 - pulse, 18, 12, bodyCol);
+    pxRect(ctx, -5, -9 - pulse, 8, 4, '#ffffff');
+    for (let t = -6; t <= 6; t += 4) {
+      pxRect(ctx, t, 3 - pulse, 2, 7, '#72efdd');
+    }
+  } else if (e.type === 'sniper_drone') {
+    // Laser-Sight Prism Drone!
+    const hover = Math.round(Math.sin(time * 9 + e.seed) * 2);
+    if (e.aimTelegraph > 0 && !frozen) {
+      ctx.save();
+      ctx.strokeStyle = Math.floor(time * 24) % 2 === 0 ? 'rgba(255, 0, 84, 0.85)' : 'rgba(255, 234, 0, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, hover);
+      ctx.lineTo(Math.cos(e.aimAngle || Math.PI) * 260, hover + Math.sin(e.aimAngle || Math.PI) * 260);
+      ctx.stroke();
+      ctx.restore();
+    }
+    pxRect(ctx, -12, -12 + hover, 24, 18, '#140f1d');
+    pxRect(ctx, -10, -10 + hover, 20, 14, flash ? '#fff' : '#3a0ca3');
+    pxRect(ctx, -4, -6 + hover, 8, 6, '#ff0054');
+    pxRect(ctx, -2, -4 + hover, 4, 2, '#ffffff');
   } else if (e.type === 'ufo') {
-    const hover = Math.round(Math.sin(time * 8 + e.seed) * 3);
-    const spr = flash
-      ? art.enemies.ufoFlash
-      : poisoned
-      ? art.enemies.ufoPoison
-      : art.enemies.ufoNormal;
+    const hover = frozen ? 0 : Math.round(Math.sin(time * 8 + e.seed) * 3);
+    const spr = flash ? art.enemies.ufoFlash : poisoned ? art.enemies.ufoPoison : art.enemies.ufoNormal;
     ctx.drawImage(spr, -22, -18 + hover);
-
-    // Animated Chasing Rim Lights!
     if (!flash) {
       const step = Math.floor(time * 12) % 4;
       for (let i = 0; i < 4; i++) {
-        const lx = -14 + i * 9;
-        pxRect(ctx, lx, -3 + hover, 3, 2, i === step ? '#ffbe0b' : '#7209b7');
+        pxRect(ctx, -14 + i * 9, -3 + hover, 3, 2, i === step ? '#ffbe0b' : '#7209b7');
       }
     }
   } else if (e.type === 'crab_mech') {
     pxRect(ctx, -22, -3, 44, 5, 'rgba(0,0,0,0.5)');
-
-    // 4 Articulated Hydraulic Piston Crab Legs!
     const legCol = flash ? '#fff' : '#343a40';
     const pistonCol = flash ? '#fff' : '#adb5bd';
     for (let i = 0; i < 4; i++) {
       const side = i < 2 ? -1 : 1;
       const idx = i % 2;
-      const lift = Math.round(Math.sin(time * 11 + i * 1.6) * 3);
+      const lift = frozen ? 0 : Math.round(Math.sin(time * 11 + i * 1.6) * 3);
       const hipX = side * (10 + idx * 9);
       const kneeX = side * (16 + idx * 10);
       const footX = side * (14 + idx * 11);
-
-      // Upper & lower armored leg segments with 1px dark outline
       pxRect(ctx, Math.min(hipX, kneeX) - 2, -18 + lift, Math.abs(kneeX - hipX) + 5, 5, '#140f1d');
       pxRect(ctx, Math.min(hipX, kneeX) - 1, -17 + lift, Math.abs(kneeX - hipX) + 3, 3, legCol);
       pxRect(ctx, footX - 3, -14 + lift, 6, 14 - lift, '#140f1d');
       pxRect(ctx, footX - 2, -13 + lift, 4, 12 - lift, pistonCol);
     }
-
-    const spr = flash
-      ? art.enemies.crabFlash
-      : poisoned
-      ? art.enemies.crabPoison
-      : art.enemies.crabNormal;
+    const spr = flash ? art.enemies.crabFlash : poisoned ? art.enemies.crabPoison : art.enemies.crabNormal;
     ctx.save();
-    ctx.scale(e.facing < 0 ? 1 : -1, 1); // Cannon faces player!
+    ctx.scale(e.facing < 0 ? 1 : -1, 1);
     ctx.drawImage(spr, -26, -44);
     ctx.restore();
   } else if (e.type === 'boss') {
     const bob = Math.round(Math.sin(time * 4) * 4);
-
-    // 5 Articulated Multi-Jointed Biomechanical Kraken Tentacles Underneath!
     for (let t = -2; t <= 2; t++) {
       let segX = t * 18;
       let segY = 12 + bob;
@@ -764,32 +1394,93 @@ export function drawEnemy(ctx, e, time) {
         segY += 8;
         const r = 6 - s;
         pxRect(ctx, segX - r - 1, segY - r - 1, r * 2 + 2, r * 2 + 2, '#140f1d');
-        pxRect(
-          ctx,
-          segX - r,
-          segY - r,
-          r * 2,
-          r * 2,
-          flash ? '#fff' : s === 3 ? '#ff9e00' : '#7b2cbf'
-        );
-        if (!flash && s < 3) {
-          pxRect(ctx, segX - r + 1, segY - r + 1, 2, 2, '#e0aaff');
-        }
+        pxRect(ctx, segX - r, segY - r, r * 2, r * 2, flash ? '#fff' : s === 3 ? '#ff9e00' : '#7b2cbf');
       }
     }
-
-    const spr = flash
-      ? art.enemies.bossFlash
-      : poisoned
-      ? art.enemies.bossPoison
-      : art.enemies.bossNormal;
+    const spr = flash ? art.enemies.bossFlash : poisoned ? art.enemies.bossPoison : art.enemies.bossNormal;
     ctx.drawImage(spr, -59, -54 + bob);
+  } else if (e.type === 'boss_naga') {
+    // Stage 2 Boss: Articulated 7-Segment Cyber Pagoda Serpent!
+    for (let s = 7; s >= 1; s--) {
+      const sx = s * 15 + Math.sin(time * 5 - s * 0.65) * 10;
+      const sy = Math.cos(time * 4 - s * 0.55) * 18 + s * 4;
+      const r = Math.max(7, 15 - s);
+      pxRect(ctx, sx - r - 1, sy - r - 1, r * 2 + 2, r * 2 + 2, '#140f1d');
+      pxRect(ctx, sx - r, sy - r, r * 2, r * 2, flash ? '#fff' : s % 2 === 0 ? '#ca8a04' : '#2d6a4f');
+      pxRect(ctx, sx - r + 2, sy - r + 2, r, 4, '#fde047');
+    }
+    ctx.drawImage(flash ? art.enemies.nagaFlash : art.enemies.nagaNormal, -34, -28);
+  } else if (e.type === 'boss_wafer') {
+    // Stage 3 Boss: Wafer Overlord 9000 + Twin Articulated Cyber-Viper Claws!
+    for (const side of [-1, 1]) {
+      const cxOff = side * 52 + Math.sin(time * 5 + side) * 8;
+      const cyOff = 22 + Math.cos(time * 6 + side) * 10;
+      pxRect(ctx, cxOff - 10, cyOff - 10, 20, 20, '#140f1d');
+      pxRect(ctx, cxOff - 8, cyOff - 8, 16, 16, flash ? '#fff' : '#00b4d8');
+      pxRect(ctx, cxOff - 4, cyOff + 6, 8, 8, '#ffbe0b');
+    }
+    ctx.drawImage(flash ? art.enemies.waferFlash : art.enemies.waferNormal, -54, -44);
+  } else if (e.type === 'boss_leviathan') {
+    // Stage 4 Boss: Dreadnought Belacan-X Warship pitching in sea foam!
+    const pitch = Math.round(Math.sin(time * 3.5) * 4);
+    ctx.drawImage(flash ? art.enemies.leviathanFlash : art.enemies.leviathanNormal, -62, -68 + pitch);
+    // Churning white sea foam along waterline!
+    for (let wx = -58; wx <= 48; wx += 14) {
+      const foam = Math.round(Math.sin(time * 10 + wx) * 2);
+      pxRect(ctx, wx, 6 + foam, 12, 4, '#caf0f8');
+    }
+  } else if (e.type === 'boss_emperor') {
+    // Stage 5 Final Boss: Emperor Zorgon (Mutates below 65% HP!)
+    const mutated = e.hp < e.maxHp * 0.65;
+    const bob = Math.round(Math.sin(time * 5.2) * 5);
+    // Floating Thorny Bio-Durian Satellites in Phase 2/3!
+    if (mutated) {
+      for (const side of [-1, 1]) {
+        const ox = side * 64 + Math.cos(time * 4 + side) * 8;
+        const oy = -10 + Math.sin(time * 4 + side) * 12;
+        drawDurianBall(ctx, ox, oy, { id: 'blackthorn' }, time * 5, false);
+      }
+    }
+    const spr = flash
+      ? art.enemies.emperorFlash
+      : mutated
+      ? art.enemies.emperorMutated
+      : art.enemies.emperorNormal;
+    ctx.drawImage(spr, -58, -56 + bob);
+  }
+
+  // Universal Cryo-Freeze Ice Block Overlay!
+  if (frozen) {
+    const iw = Math.min(64, (e.w || 24) + 6);
+    const ih = Math.min(54, (e.h || 28) + 4);
+    ctx.fillStyle = 'rgba(103, 232, 249, 0.45)';
+    ctx.fillRect(-iw / 2, -ih, iw, ih);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
   }
 
   ctx.restore();
 }
 
 export function drawProp(ctx, prop, time) {
+  const propMap = {
+    hawker_cart: 'prop_hawker_cart',
+    trishaw: 'prop_trishaw_decor',
+    durian_tree: 'prop_durian_tree'
+  };
+  const hdProp = propMap[prop.type] ? hdAssets.sprites[propMap[prop.type]] : null;
+  if (hdProp && hdProp.normal) {
+    ctx.save();
+    ctx.translate(Math.round(prop.x), Math.round(prop.y));
+    const spr = prop.hitFlash > 0 ? hdProp.flash : hdProp.normal;
+    const dw = spr.width * 0.5;
+    const dh = spr.height * 0.5;
+    pxRect(ctx, -dw * 0.42, -2, dw * 0.84, 4, 'rgba(0,0,0,0.45)');
+    ctx.drawImage(spr, -dw * 0.5, -dh + 2, dw, dh);
+    ctx.restore();
+    return;
+  }
+
   const art = getArtCache();
   ctx.save();
   ctx.translate(Math.round(prop.x), Math.round(prop.y));
@@ -802,7 +1493,6 @@ export function drawProp(ctx, prop, time) {
   pxRect(ctx, -(spr.width >> 1) + 2, -2, spr.width - 4, 4, 'rgba(0,0,0,0.4)');
   ctx.drawImage(spr, -(spr.width >> 1), -spr.height);
 
-  // Live Animated Wok-Hei Flames on Char Koay Teow Cart!
   if (prop.type === 'hawker_cart') {
     const f1 = Math.round(Math.sin(time * 28) * 2);
     const f2 = Math.round(Math.cos(time * 34) * 2);
@@ -813,7 +1503,42 @@ export function drawProp(ctx, prop, time) {
     if (Math.floor(time * 8) % 2 === 0) {
       pxRect(ctx, -1, -32, 3, 3, '#ffbe0b');
     }
+  } else if (prop.type === 'incense_urn') {
+    const drift = Math.round(Math.sin(time * 4) * 3);
+    pxRect(ctx, -2 + drift, -42, 4, 6, 'rgba(253, 224, 71, 0.45)');
   }
 
+  ctx.restore();
+}
+
+export function drawUncleShopkeeper(ctx, x, y, time) {
+  const hdCart = hdAssets.sprites.prop_hawker_cart;
+  const hdUnc = hdAssets.sprites.pow_uncle;
+  if (hdCart && hdCart.normal && hdUnc && hdUnc.normal) {
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y));
+    const wave = Math.sin(time * 7) * 2;
+    ctx.drawImage(hdUnc.normal, 4, -52 + wave, hdUnc.normal.width * 0.45, hdUnc.normal.height * 0.45);
+    ctx.drawImage(
+      hdCart.normal,
+      -hdCart.normal.width * 0.24,
+      -hdCart.normal.height * 0.46,
+      hdCart.normal.width * 0.48,
+      hdCart.normal.height * 0.48
+    );
+    ctx.restore();
+    return;
+  }
+
+  const art = getArtCache();
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.drawImage(art.props.hawker_cart, -31, -68);
+  // Cheerful Uncle Lim waving behind counter!
+  const wave = Math.round(Math.sin(time * 8) * 2);
+  pxRect(ctx, -6, -54 + wave, 12, 12, '#140f1d');
+  pxRect(ctx, -5, -53 + wave, 10, 10, '#d49a6a');
+  pxRect(ctx, -3, -51 + wave, 6, 1, '#ffffff');
+  pxRect(ctx, -2, -47 + wave, 5, 2, '#6c757d');
   ctx.restore();
 }

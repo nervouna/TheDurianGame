@@ -1,0 +1,784 @@
+// SNK Neo-Geo Arcade Menus, Tactical Penang Map, Kopitiam Shop, Perk Draft, Codex & HUD Renderer
+// Uses 100% crisp custom pixel icons (Star, Trophy, Heart, Durian) so zero missing-glyph boxes ever appear!
+import { pxRect, drawHero, drawDurianBall, drawPOWUncle, drawUncleShopkeeper } from './sprites.js?v=5';
+import { DURIAN_ORDER, DURIAN_VARIETIES, CAMPAIGN_STAGES } from './world.js?v=5';
+import {
+  HEROES,
+  DIFFICULTIES,
+  SHOP_ITEMS,
+  META_UPGRADES,
+  ACHIEVEMENTS,
+  CODEX_ENTRIES,
+  getUpgradeCost
+} from './progression.js?v=5';
+
+const W = 512;
+const H = 288;
+
+function drawPixelStar(ctx, x, y) {
+  pxRect(ctx, x + 3, y, 2, 8, '#ffd166');
+  pxRect(ctx, x, y + 3, 8, 2, '#ffd166');
+  pxRect(ctx, x + 2, y + 2, 4, 4, '#fde047');
+  pxRect(ctx, x + 3, y + 3, 2, 2, '#ffffff');
+}
+
+function drawPixelTrophy(ctx, x, y, unlocked = true) {
+  const c1 = unlocked ? '#eab308' : '#495057';
+  const c2 = unlocked ? '#fef08a' : '#6c757d';
+  pxRect(ctx, x + 1, y, 6, 5, c1);
+  pxRect(ctx, x, y + 1, 8, 2, c2);
+  pxRect(ctx, x + 3, y + 5, 2, 2, c1);
+  pxRect(ctx, x + 1, y + 7, 6, 2, c2);
+}
+
+function getComboRank(combo) {
+  if (combo >= 40) return { grade: 'SSS', word: 'DURIAN GOD!!', col: '#ff0054' };
+  if (combo >= 25) return { grade: 'SS', word: 'SIBEH PADU!!', col: '#ffbe0b' };
+  if (combo >= 15) return { grade: 'S', word: 'PADU LAH!!', col: '#a3e635' };
+  if (combo >= 8) return { grade: 'A', word: 'SHIOK!!', col: '#72efdd' };
+  if (combo >= 4) return { grade: 'B', word: 'STEADY!', col: '#ffd166' };
+  return { grade: 'C', word: 'HIT!', col: '#ffffff' };
+}
+
+export function drawHUD(ctx, gs) {
+  const hero = gs.hero;
+  if (!hero) return;
+  const time = gs.time;
+
+  // 1. Top-Left: Hero 1UP HP + Shield + Heat / Vehicle Armor!
+  pxRect(ctx, 6, 6, 148, 42, 'rgba(16, 12, 28, 0.88)');
+  pxRect(ctx, 6, 6, 148, 2, '#ffd166');
+
+  const hDef = HEROES.find((h) => h.id === hero.heroId) || HEROES[0];
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 8px "Noto Sans SC", monospace';
+  const creditTag = gs.revives > 0 ? ` +${gs.revives}UP` : '';
+  ctx.fillText(`1P ${hDef.name.split('·')[0].trim()}${creditTag}`, 11, 16);
+
+  pxRect(ctx, 11, 19, 98, 7, '#140f1d');
+  const hpRatio = Math.max(0, Math.min(1, hero.hp / hero.maxHp));
+  const hpCol = hpRatio > 0.5 ? '#52b788' : hpRatio > 0.25 ? '#ffbe0b' : '#ef233c';
+  pxRect(ctx, 12, 20, Math.round(96 * hpRatio), 5, hpCol);
+  if (hero.shield > 0) {
+    const shRatio = Math.min(1, hero.shield / 35);
+    pxRect(ctx, 12, 20, Math.round(96 * shRatio), 2, '#72efdd');
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 7px monospace';
+  ctx.fillText(`${Math.ceil(hero.hp)}/${hero.maxHp}`, 112, 25);
+
+  if (hero.vehicle) {
+    const vRatio = Math.max(0, hero.vehicle.hp / hero.vehicle.maxHp);
+    ctx.fillStyle = '#72efdd';
+    ctx.fillText(hero.vehicle.type === 'wok_mech' ? '铁锅机甲' : '花三轮甲', 11, 36);
+    pxRect(ctx, 56, 30, 90, 6, '#140f1d');
+    pxRect(ctx, 57, 31, Math.round(88 * vRatio), 4, '#00f5d4');
+  } else {
+    ctx.fillStyle = hero.overheatTimer > 0 ? '#ffbe0b' : '#f4a261';
+    ctx.fillText(hero.overheatTimer > 0 ? '上火狂暴!!' : '上火值', 11, 36);
+    pxRect(ctx, 56, 30, 90, 6, '#140f1d');
+    const heatCol = hero.overheatTimer > 0 && Math.floor(time * 16) % 2 === 0 ? '#ffffff' : '#fb5607';
+    pxRect(ctx, 57, 31, Math.round(88 * Math.min(1, hero.heat / 100)), 4, heatCol);
+  }
+
+  if (gs.coopHero && gs.coopHero.hp > 0) {
+    pxRect(ctx, 6, 50, 114, 13, 'rgba(16, 12, 28, 0.85)');
+    ctx.fillStyle = '#72efdd';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText('2P', 10, 59);
+    pxRect(ctx, 24, 53, 66, 6, '#140f1d');
+    pxRect(ctx, 25, 54, Math.round(64 * (gs.coopHero.hp / gs.coopHero.maxHp)), 4, '#4cc9f0');
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, 93, 59);
+  }
+
+  // 2. Top-Center: 6-Slot SNK Durian Arsenal Box!
+  const curV = DURIAN_VARIETIES[hero.durianType] || DURIAN_VARIETIES.kampung;
+  pxRect(ctx, 160, 6, 206, 42, 'rgba(16, 12, 28, 0.88)');
+  pxRect(ctx, 160, 6, 206, 2, '#a3e635');
+
+  ctx.fillStyle = curV.spikeColor;
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  const ammoStr = curV.infinite ? 'INF' : hero.ammo[hero.durianType];
+  ctx.fillText(`[${curV.slot}:${curV.badge}] ${curV.name} x${ammoStr}`, 166, 18);
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 8px "Noto Sans SC", monospace';
+  ctx.fillText(`${hDef.subName}[U]:${hero.bioBombs}`, 166, 31);
+
+  ctx.fillStyle = '#ff758f';
+  ctx.fillText(`果肉[L]:${hero.pulpRations}`, 242, 31);
+
+  DURIAN_ORDER.forEach((id, idx) => {
+    const vDef = DURIAN_VARIETIES[id];
+    const active = hero.durianType === id;
+    const hasAmmo = hero.ammo[id] > 0;
+    const sx = 166 + idx * 32;
+    pxRect(ctx, sx, 35, 29, 10, active ? '#ffd166' : hasAmmo ? '#343a40' : '#191624');
+    ctx.fillStyle = active ? '#140f1d' : hasAmmo ? vDef.spikeColor : '#6c757d';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText(`${idx + 1}:${vDef.badge}`, sx + 4, 43);
+  });
+
+  // 3. Top-Right: Score, RM Ringgit Coins, Pixel Star & Stage Tag!
+  pxRect(ctx, 372, 6, 134, 42, 'rgba(16, 12, 28, 0.88)');
+  pxRect(ctx, 372, 6, 134, 2, '#ffd166');
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 8px monospace';
+  ctx.fillText(`SCORE ${String(gs.score).padStart(7, '0')}`, 378, 17);
+
+  ctx.fillStyle = '#a3e635';
+  ctx.fillText(`RM ${gs.coins}`, 378, 29);
+  drawPixelStar(ctx, 434, 21);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`${gs.save.stars}`, 445, 29);
+
+  ctx.fillStyle = '#caf0f8';
+  const stageLabel =
+    gs.mode === 'endless'
+      ? `ENDLESS WAVE ${gs.endlessWave}`
+      : gs.mode === 'boss_rush'
+      ? `BOSS RUSH ${gs.stageIndex + 1}/5`
+      : `STAGE ${gs.stageIndex + 1}/5`;
+  ctx.fillText(`${stageLabel} ${gs.muted ? '[MUTE]' : ''}`, 378, 41);
+
+  // 4. Dynamic SNK Combo & Style Rank Meter!
+  if (gs.combo >= 2 && gs.comboTimer > 0) {
+    const rk = getComboRank(gs.combo);
+    pxRect(ctx, 386, 54, 120, 26, 'rgba(20, 12, 34, 0.9)');
+    pxRect(ctx, 386, 54, Math.round(120 * (gs.comboTimer / 3.8)), 2, rk.col);
+    ctx.fillStyle = rk.col;
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`${gs.combo} HIT [${rk.grade}]`, 392, 67);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText(rk.word, 392, 76);
+  }
+
+  // 5. Colossal Boss HP Bar!
+  if (gs.bossRef && gs.bossRef.hp > 0 && gs.state === 'playing') {
+    pxRect(ctx, 76, 265, 360, 16, 'rgba(16, 0, 43, 0.92)');
+    const bRatio = Math.max(0, gs.bossRef.hp / gs.bossRef.maxHp);
+    const barCol = bRatio < 0.35 ? '#ffbe0b' : '#f72585';
+    pxRect(ctx, 78, 267, Math.round(356 * bRatio), 12, barCol);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 8px "Noto Sans SC", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gs.bossTitle || 'GIANT ALIEN OVERLORD', W / 2, 276);
+    ctx.textAlign = 'left';
+  }
+
+  // 6. Stage / Wave Warning Banner
+  if (gs.bannerTimer > 0 && gs.state === 'playing') {
+    const flash = Math.floor(time * 10) % 2 === 0 ? '#ffd166' : '#ffffff';
+    pxRect(ctx, 66, 64, 380, 24, 'rgba(0, 0, 0, 0.82)');
+    pxRect(ctx, 66, 64, 380, 2, '#e63946');
+    pxRect(ctx, 66, 86, 380, 2, '#e63946');
+    ctx.fillStyle = flash;
+    ctx.font = 'bold 11px "Noto Sans SC", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gs.bannerText, W / 2, 80);
+    ctx.textAlign = 'left';
+  }
+
+  // 7. Live Achievement Unlock Toast (with Pixel Trophy!)
+  if (gs.toastTimer > 0 && gs.toastText) {
+    pxRect(ctx, 130, 238, 252, 22, 'rgba(22, 42, 28, 0.95)');
+    pxRect(ctx, 130, 238, 252, 2, '#ffd166');
+    drawPixelTrophy(ctx, 140, 244, true);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 8px "Noto Sans SC", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`勋章解锁: ${gs.toastText} (+1 星章)`, W / 2 + 6, 252);
+    ctx.textAlign = 'left';
+  }
+}
+
+export function drawOverlay(ctx, gs) {
+  if (gs.state === 'title') drawTitleScreen(ctx, gs);
+  else if (gs.state === 'select') drawHeroSelectScreen(ctx, gs);
+  else if (gs.state === 'map_intro') drawMapIntroScreen(ctx, gs);
+  else if (gs.state === 'stage_clear') drawStageClearScreen(ctx, gs);
+  else if (gs.state === 'shop') drawKopitiamShopScreen(ctx, gs);
+  else if (gs.state === 'upgrades') drawUpgradesScreen(ctx, gs);
+  else if (gs.state === 'codex') drawCodexScreen(ctx, gs);
+  else if (gs.state === 'paused') drawPauseOverlay(ctx, gs);
+  else if (gs.state === 'victory') drawVictoryScreen(ctx, gs);
+  else if (gs.state === 'gameover') drawGameOverScreen(ctx, gs);
+}
+
+function drawTitleScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.62)');
+  pxRect(ctx, 36, 18, 440, 252, 'rgba(20, 15, 34, 0.94)');
+  pxRect(ctx, 36, 18, 440, 3, '#ffd166');
+  pxRect(ctx, 36, 267, 440, 3, '#a3e635');
+
+  drawDurianBall(ctx, 74, 58, DURIAN_VARIETIES.musang, gs.time * 2.2, true);
+  drawDurianBall(ctx, 438, 58, DURIAN_VARIETIES.blackthorn, -gs.time * 2.2, true);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText('NEO-PENANG 32-BIT ARCADE · v1.0 LIBERATION EDITION', W / 2, 35);
+
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 23px "Noto Sans SC", monospace';
+  ctx.fillText('榴莲弹头：保卫槟城', W / 2, 62);
+
+  ctx.fillStyle = '#ff9f1c';
+  ctx.font = 'bold 8px "Noto Sans SC", monospace';
+  const medalCount = Object.keys(gs.save.achievements || {}).length;
+  ctx.fillText(
+    `5 MISSIONS · 3 HEROES · SLUG VEHICLES · ROGUELITE  |  星章:${gs.save.stars}  勋章:${medalCount}/${ACHIEVEMENTS.length}`,
+    W / 2,
+    78
+  );
+
+  const items = [
+    { label: '战役大反攻 · PENANG 5-MISSION CAMPAIGN', sub: '乔治市 -> 极乐寺 -> 峇六拜硅谷 -> 老渡轮 -> 浮罗山背母巢' },
+    { label: '汕头街夜市无尽肉鸽 · ENDLESS SURVIVAL', sub: '无限波次外星狂潮 + 每3波阿伯军火茶室三选一词条构筑!' },
+    { label: '槟城五大魔王连战 · 5-BOSS RUSH', sub: '连续讨伐五大巨型外星关底魔王，挑战极速 S 级传说!' },
+    { label: `阿伯茶室永久天赋树 · KOPITIAM UPGRADES (星章:${gs.save.stars})`, sub: '消耗金榴莲星章永久强化全角色血量、弹药库与续命币!' },
+    { label: `槟城风物图鉴与勋章 · CODEX & MEDALS (${medalCount}/${ACHIEVEMENTS.length})`, sub: '查阅 6 款名种榴莲、街头载具、槟城地标与荣誉成就!' }
+  ];
+
+  items.forEach((it, idx) => {
+    const sel = gs.menuIndex === idx;
+    const ry = 90 + idx * 31;
+    pxRect(ctx, 58, ry, 396, 27, sel ? 'rgba(234, 179, 8, 0.25)' : 'rgba(36, 28, 56, 0.85)');
+    pxRect(ctx, 58, ry, 4, 27, sel ? '#ffd166' : '#4a4e69');
+    ctx.textAlign = 'left';
+    ctx.fillStyle = sel ? '#ffd166' : '#f8f0d8';
+    ctx.font = 'bold 10px "Noto Sans SC", monospace';
+    ctx.fillText(`${sel ? '> ' : '  '}${it.label}`, 68, ry + 12);
+    ctx.fillStyle = sel ? '#bef264' : '#9ca3af';
+    ctx.font = '8px "Noto Sans SC", monospace';
+    ctx.fillText(it.sub, 80, ry + 23);
+  });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = Math.floor(gs.time * 4) % 2 === 0 ? '#a3e635' : '#ffd166';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText('[W/S 或 鼠标] 选择模式   [J / Space / 左键] 确认进入   [M] 音乐开关', W / 2, 259);
+  ctx.textAlign = 'left';
+}
+
+function drawHeroSelectScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.78)');
+  pxRect(ctx, 24, 16, 464, 256, 'rgba(20, 15, 36, 0.96)');
+  pxRect(ctx, 24, 16, 464, 3, '#ffd166');
+
+  ctx.textAlign = 'center';
+  const modeTitle =
+    gs.mode === 'endless'
+      ? '夜市无尽肉鸽 · 出战准备'
+      : gs.mode === 'boss_rush'
+      ? '五大魔王连战 · 出战准备'
+      : '槟城五大战役 · 选择英雄与难度';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 13px "Noto Sans SC", monospace';
+  ctx.fillText(modeTitle, W / 2, 36);
+
+  HEROES.forEach((h, idx) => {
+    const sel = gs.selectedHeroIdx === idx;
+    const cx0 = 38 + idx * 148;
+    const cy0 = 46;
+    pxRect(ctx, cx0, cy0, 140, 134, sel ? 'rgba(82, 183, 136, 0.22)' : 'rgba(34, 28, 52, 0.9)');
+    pxRect(ctx, cx0, cy0, 140, 2, sel ? '#ffd166' : '#4a4e69');
+    if (sel) {
+      pxRect(ctx, cx0, cy0 + 132, 140, 2, '#a3e635');
+    }
+
+    drawHero(
+      ctx,
+      {
+        x: cx0 + 70,
+        y: cy0 + 64,
+        vx: sel ? 40 : 0,
+        onGround: true,
+        facing: 1,
+        heroId: h.id,
+        isPreview: true,
+        invuln: 0,
+        overheatTimer: 0,
+        eatAnim: 0,
+        shield: 0
+      },
+      gs.time,
+      sel && Math.floor(gs.time * 2) % 2 === 0
+    );
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = sel ? '#ffd166' : '#e9ecef';
+    ctx.font = 'bold 9px "Noto Sans SC", monospace';
+    ctx.fillText(h.name, cx0 + 70, cy0 + 80);
+
+    ctx.fillStyle = '#a3e635';
+    ctx.font = '8px "Noto Sans SC", monospace';
+    ctx.fillText(h.title, cx0 + 70, cy0 + 92);
+
+    ctx.fillStyle = '#caf0f8';
+    ctx.font = '7px "Noto Sans SC", monospace';
+    ctx.fillText(`HP:${h.hp}  移速:${h.speed}  跳:${h.maxJumps}段`, cx0 + 70, cy0 + 105);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(`副武[U]: ${h.subName}`, cx0 + 70, cy0 + 117);
+  });
+
+  const curHero = HEROES[gs.selectedHeroIdx] || HEROES[0];
+  pxRect(ctx, 38, 186, 436, 22, 'rgba(12, 10, 22, 0.85)');
+  ctx.fillStyle = '#f8f0d8';
+  ctx.font = '8px "Noto Sans SC", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(curHero.desc, W / 2, 200);
+
+  const diff = DIFFICULTIES[gs.difficultyIdx] || DIFFICULTIES[1];
+  pxRect(ctx, 38, 214, 210, 28, 'rgba(36, 28, 56, 0.92)');
+  ctx.fillStyle = diff.color;
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText(`[W/S] 难度: ${diff.name}`, 143, 226);
+  ctx.fillStyle = '#ced4da';
+  ctx.font = '7px "Noto Sans SC", monospace';
+  ctx.fillText(`奖励倍率 x${diff.rewardMult.toFixed(2)}`, 143, 237);
+
+  pxRect(ctx, 256, 214, 218, 28, 'rgba(36, 28, 56, 0.92)');
+  ctx.fillStyle = gs.coopEnabled ? '#72efdd' : '#ffd166';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  const stagePickStr = gs.mode === 'campaign' ? ` | [Q/E] 第${gs.startStageIdx + 1}关` : '';
+  ctx.fillText(
+    `[C] 模式: ${gs.coopEnabled ? '2P 双人同屏!' : '1P 单人闯关'}${stagePickStr}`,
+    365,
+    226
+  );
+  ctx.fillStyle = '#ced4da';
+  ctx.font = '7px "Noto Sans SC", monospace';
+  ctx.fillText(
+    gs.coopEnabled ? '2P键位: 方向键移动 + 小键盘1挥锤/2跳/3副武' : '按 [C] 可开启双人同屏合作!',
+    365,
+    237
+  );
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 10px "Noto Sans SC", monospace';
+  ctx.fillText('[A/D] 选英雄   [J / Space / 点击出击] 立即开战!!   [ESC] 返回标题', W / 2, 260);
+  ctx.textAlign = 'left';
+}
+
+function drawMapIntroScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, '#0d1b2a');
+  ctx.strokeStyle = 'rgba(72, 202, 228, 0.14)';
+  for (let x = 0; x < W; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  for (let y = 0; y < H; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  // Sculpted Pulau Pinang Island (Turtle-shaped heritage island!) + Mainland Butterworth
+  pxRect(ctx, 212, 82, 144, 134, '#1b4332');
+  pxRect(ctx, 228, 70, 118, 152, '#2d6a4f');
+  pxRect(ctx, 346, 98, 26, 36, '#2d6a4f');  // George Town eastern cape!
+  pxRect(ctx, 256, 92, 74, 96, '#40916c');  // Central Penang Hill & Balik Pulau ridge!
+  pxRect(ctx, 404, 58, 88, 178, '#2d6a4f'); // Seberang Perai / Butterworth Mainland!
+
+  // Penang First & Second Bridges!
+  pxRect(ctx, 364, 144, 42, 4, '#ffd166');
+  pxRect(ctx, 346, 202, 60, 3, '#adb5bd');
+
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= gs.stageIndex && i < CAMPAIGN_STAGES.length; i++) {
+    const pt = CAMPAIGN_STAGES[i].mapPin;
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.stroke();
+
+  const shortNames = ['M1 乔治市', 'M2 极乐寺', 'M3 峇六拜', 'M4 北海港', 'M5 浮罗山背'];
+  CAMPAIGN_STAGES.forEach((st, idx) => {
+    const active = idx === gs.stageIndex;
+    const done = idx < gs.stageIndex;
+    const col = active ? '#ff0054' : done ? '#a3e635' : '#adb5bd';
+    pxRect(ctx, st.mapPin.x - 5, st.mapPin.y - 5, 10, 10, '#140f1d');
+    pxRect(ctx, st.mapPin.x - 4, st.mapPin.y - 4, 8, 8, col);
+    if (active && Math.floor(gs.time * 8) % 2 === 0) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.strokeRect(st.mapPin.x - 9, st.mapPin.y - 9, 18, 18);
+    }
+    ctx.fillStyle = active ? '#ffd166' : '#e0fbfc';
+    ctx.font = 'bold 8px "Noto Sans SC", monospace';
+    ctx.fillText(shortNames[idx], st.mapPin.x - 18, st.mapPin.y - 10);
+  });
+
+  const cur = CAMPAIGN_STAGES[gs.stageIndex] || CAMPAIGN_STAGES[0];
+  pxRect(ctx, 20, 16, 472, 42, 'rgba(16, 12, 28, 0.92)');
+  pxRect(ctx, 20, 16, 472, 2, '#ffd166');
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 14px "Noto Sans SC", monospace';
+  ctx.fillText(`${cur.code}: ${cur.name}`, W / 2, 35);
+  ctx.fillStyle = '#72efdd';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText(cur.sub, W / 2, 50);
+
+  pxRect(ctx, 56, 242, 400, 30, 'rgba(16, 12, 28, 0.92)');
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 10px "Noto Sans SC", monospace';
+  ctx.fillText(`首领目标: ${cur.bossTitle}  |  按任意键空降开战!`, W / 2, 261);
+  ctx.textAlign = 'left';
+}
+
+function drawStageClearScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 14, 24, 0.80)');
+  pxRect(ctx, 52, 26, 408, 234, 'rgba(20, 32, 28, 0.96)');
+  pxRect(ctx, 52, 26, 408, 3, '#ffd166');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 19px "Noto Sans SC", monospace';
+  ctx.fillText(`MISSION ${gs.stageIndex + 1} COMPLETE!!`, W / 2, 54);
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 10px "Noto Sans SC", monospace';
+  ctx.fillText('战俘阿伯清点结算 · PENANG UNCLE RESCUE TALLY', W / 2, 74);
+
+  const rescued = gs.stagePowsRescued || 0;
+  const startX = W / 2 - Math.max(0, (rescued - 1) * 16);
+  for (let i = 0; i < Math.min(8, rescued); i++) {
+    drawPOWUncle(ctx, { x: startX + i * 32, y: 124, state: 'salute' }, gs.time + i * 0.3);
+  }
+  if (rescued === 0) {
+    ctx.fillStyle = '#adb5bd';
+    ctx.fillText('(本关未解救阿伯 — 下关记得挥锤砍绳子!)', W / 2, 112);
+  }
+
+  const powBonus = rescued * 1000;
+  const comboBonus = gs.maxStageCombo * 120;
+  const rank =
+    rescued >= 4 && gs.maxStageCombo >= 15
+      ? 'S'
+      : rescued >= 3 || gs.maxStageCombo >= 10
+      ? 'A'
+      : 'B';
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 10px "Noto Sans SC", monospace';
+  ctx.fillText(`解救阿伯奖励: ${rescued} 人 x 1000 = +${powBonus} PTS`, W / 2, 152);
+  ctx.fillText(`最高连击奖励: ${gs.maxStageCombo} HIT = +${comboBonus} PTS`, W / 2, 170);
+  ctx.fillStyle = '#a3e635';
+  ctx.fillText(`通关赏金: +${gs.lastClearCoins || 45} RM   金榴莲星章: +${gs.lastClearStars || 2}`, W / 2, 190);
+
+  ctx.fillStyle = '#ffbe0b';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText(`MISSION RANK: [ ${rank} ]`, W / 2, 218);
+
+  ctx.fillStyle = Math.floor(gs.time * 4) % 2 === 0 ? '#ffd166' : '#ffffff';
+  ctx.font = 'bold 10px "Noto Sans SC", monospace';
+  ctx.fillText('>>> 按 [J / Space / 左键] 前往汕头街阿伯军火茶室整备! <<<', W / 2, 246);
+  ctx.textAlign = 'left';
+}
+
+function drawKopitiamShopScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(12, 8, 22, 0.88)');
+  pxRect(ctx, 18, 12, 476, 264, 'rgba(26, 18, 38, 0.97)');
+  pxRect(ctx, 18, 12, 476, 3, '#ffd166');
+
+  drawUncleShopkeeper(ctx, 56, 86, gs.time);
+
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 13px "Noto Sans SC", monospace';
+  ctx.fillText('阿伯茶室军火铺 · UNCLE LIM KOPITIAM ARMORY', 96, 32);
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText(
+    `钱包余额: RM ${gs.coins}  |  HP: ${Math.ceil(gs.hero.hp)}/${gs.hero.maxHp}  |  已激活秘传词条: ${gs.runPerks.length} 个`,
+    96,
+    48
+  );
+
+  if (gs.perkDraftChoices && gs.perkDraftChoices.length > 0) {
+    ctx.fillStyle = '#ffbe0b';
+    ctx.font = 'bold 9px "Noto Sans SC", monospace';
+    ctx.fillText('阿伯免费请客！请先从下列 3 项【南洋秘传词条】选 1 项 ([A/D]选, [J/点击]领):', 96, 68);
+
+    gs.perkDraftChoices.forEach((pk, idx) => {
+      const sel = gs.shopIndex === idx;
+      const cx0 = 28 + idx * 154;
+      const cy0 = 84;
+      pxRect(ctx, cx0, cy0, 146, 154, sel ? 'rgba(163, 230, 53, 0.22)' : 'rgba(38, 30, 58, 0.95)');
+      pxRect(ctx, cx0, cy0, 146, 3, sel ? '#ffd166' : pk.color);
+
+      // Spinning pixel Durian emblem + crisp ASCII badge!
+      const vObj = DURIAN_VARIETIES[pk.durianIcon || 'musang'] || DURIAN_VARIETIES.musang;
+      drawDurianBall(ctx, cx0 + 52, cy0 + 28, vObj, gs.time * 2.5 + idx, false);
+      pxRect(ctx, cx0 + 70, cy0 + 19, 48, 16, '#140f1d');
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pk.color;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(pk.badge || 'PERK', cx0 + 94, cy0 + 30);
+
+      ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
+      ctx.font = 'bold 10px "Noto Sans SC", monospace';
+      ctx.fillText(`[${idx + 1}] ${pk.name}`, cx0 + 73, cy0 + 60);
+
+      ctx.fillStyle = '#e9ecef';
+      ctx.font = '8px "Noto Sans SC", monospace';
+      const txt = pk.desc;
+      ctx.fillText(txt.slice(0, 15), cx0 + 73, cy0 + 84);
+      if (txt.length > 15) ctx.fillText(txt.slice(15, 30), cx0 + 73, cy0 + 98);
+      if (txt.length > 30) ctx.fillText(txt.slice(30, 46), cx0 + 73, cy0 + 112);
+
+      ctx.fillStyle = sel ? '#a3e635' : '#8d99ae';
+      ctx.font = 'bold 9px "Noto Sans SC", monospace';
+      ctx.fillText(sel ? '> 点击或按J免费习得!' : '免费三选一', cx0 + 73, cy0 + 140);
+    });
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  ctx.fillStyle = '#caf0f8';
+  ctx.font = '9px "Noto Sans SC", monospace';
+  ctx.fillText('选购补给与下关空投载具 ([W/S] 选商品, [J/左键] 购买, [Space/N] 出发下一战!):', 96, 66);
+
+  SHOP_ITEMS.forEach((it, idx) => {
+    const sel = gs.shopIndex === idx;
+    const ry = 76 + idx * 27;
+    const canAfford = gs.coins >= it.cost;
+    pxRect(ctx, 28, ry, 456, 24, sel ? 'rgba(255, 209, 102, 0.22)' : 'rgba(36, 28, 54, 0.9)');
+    pxRect(ctx, 28, ry, 4, 24, sel ? '#ffd166' : it.color);
+
+    ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
+    ctx.font = 'bold 9px "Noto Sans SC", monospace';
+    ctx.fillText(`${sel ? '> ' : '  '}${it.name}`, 38, ry + 10);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '8px "Noto Sans SC", monospace';
+    ctx.fillText(it.desc, 48, ry + 20);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = canAfford ? '#a3e635' : '#ef233c';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText(`RM ${it.cost}`, 476, ry + 15);
+    ctx.textAlign = 'left';
+  });
+
+  const goSel = gs.shopIndex === SHOP_ITEMS.length;
+  pxRect(ctx, 136, 244, 240, 24, goSel ? '#a3e635' : '#2d6a4f');
+  ctx.textAlign = 'center';
+  ctx.fillStyle = goSel ? '#140f1d' : '#ffffff';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText('>>> [Space / N] 整备完毕！杀向下一战!! >>>', W / 2, 260);
+  ctx.textAlign = 'left';
+}
+
+function drawUpgradesScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.88)');
+  pxRect(ctx, 24, 16, 464, 256, 'rgba(22, 16, 38, 0.97)');
+  pxRect(ctx, 24, 16, 464, 3, '#ffd166');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 14px "Noto Sans SC", monospace';
+  ctx.fillText(`阿伯茶室永久天赋树 · 持有金榴莲星章: ${gs.save.stars}`, W / 2, 36);
+  ctx.textAlign = 'left';
+
+  META_UPGRADES.forEach((u, idx) => {
+    const sel = gs.menuIndex === idx;
+    const lv = gs.save.upgrades[u.id] || 0;
+    const maxed = lv >= u.maxLv;
+    const cost = getUpgradeCost(u, lv);
+    const ry = 48 + idx * 33;
+
+    pxRect(ctx, 36, ry, 440, 29, sel ? 'rgba(234, 179, 8, 0.22)' : 'rgba(36, 28, 56, 0.9)');
+    pxRect(ctx, 36, ry, 4, 29, sel ? '#ffd166' : '#52b788');
+
+    ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
+    ctx.font = 'bold 10px "Noto Sans SC", monospace';
+    ctx.fillText(`${sel ? '> ' : '  '}${u.name}  [Lv.${lv}/${u.maxLv}]`, 46, ry + 12);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '8px "Noto Sans SC", monospace';
+    ctx.fillText(u.desc, 56, ry + 24);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = maxed ? '#72efdd' : gs.save.stars >= cost ? '#a3e635' : '#ef233c';
+    ctx.font = 'bold 10px "Noto Sans SC", monospace';
+    ctx.fillText(maxed ? 'MAXED' : `${cost} 星章`, 468, ry + 18);
+    ctx.textAlign = 'left';
+  });
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText('[W/S] 选择天赋   [J / Space / 左键] 升级强化   [ESC / 右键] 返回主菜单', W / 2, 261);
+  ctx.textAlign = 'left';
+}
+
+function drawCodexScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.88)');
+  pxRect(ctx, 20, 14, 472, 260, 'rgba(20, 16, 36, 0.97)');
+  pxRect(ctx, 20, 14, 472, 3, '#72efdd');
+
+  const showMedals = gs.codexTab === 1;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 13px "Noto Sans SC", monospace';
+  ctx.fillText(
+    showMedals
+      ? `街机荣誉勋章馆 (${Object.keys(gs.save.achievements).length}/${ACHIEVEMENTS.length})  [按 A/D 切换风物图鉴]`
+      : '槟城风物与外星军情图鉴  [按 A/D 切换荣誉勋章馆]',
+    W / 2,
+    34
+  );
+  ctx.textAlign = 'left';
+
+  const list = showMedals ? ACHIEVEMENTS : CODEX_ENTRIES;
+  const pageSize = 6;
+  const start = Math.floor(gs.menuIndex / pageSize) * pageSize;
+
+  for (let i = 0; i < pageSize && start + i < list.length; i++) {
+    const idx = start + i;
+    const item = list[idx];
+    const sel = gs.menuIndex === idx;
+    const ry = 46 + i * 33;
+    const unlocked = showMedals ? Boolean(gs.save.achievements[item.id]) : true;
+
+    pxRect(ctx, 32, ry, 448, 29, sel ? 'rgba(114, 239, 221, 0.18)' : 'rgba(34, 28, 52, 0.88)');
+    pxRect(ctx, 32, ry, 4, 29, unlocked ? '#a3e635' : '#495057');
+
+    if (showMedals) {
+      drawPixelTrophy(ctx, 42, ry + 5, unlocked);
+    }
+
+    ctx.fillStyle = unlocked ? '#ffd166' : '#6c757d';
+    ctx.font = 'bold 9px "Noto Sans SC", monospace';
+    const title = showMedals
+      ? `${unlocked ? '[已解锁]' : '[未解锁]'} ${item.name}`
+      : `[${item.cat}] ${item.name}`;
+    ctx.fillText(title, showMedals ? 55 : 42, ry + 12);
+
+    ctx.fillStyle = unlocked ? '#e2e8f0' : '#6c757d';
+    ctx.font = '8px "Noto Sans SC", monospace';
+    ctx.fillText(item.desc, 44, ry + 24);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText(
+    `第 ${gs.menuIndex + 1}/${list.length} 条  |  [W/S] 翻阅   [A/D] 切换图鉴/勋章   [ESC / 右键] 返回标题`,
+    W / 2,
+    262
+  );
+  ctx.textAlign = 'left';
+}
+
+function drawPauseOverlay(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.72)');
+  pxRect(ctx, 116, 56, 280, 176, 'rgba(22, 16, 38, 0.96)');
+  pxRect(ctx, 116, 56, 280, 3, '#ffd166');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 16px "Noto Sans SC", monospace';
+  ctx.fillText('PAUSED · 街机暂停喝杯茶', W / 2, 82);
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = '9px "Noto Sans SC", monospace';
+  const perkNames = gs.runPerks.map((p) => p.name).slice(0, 3).join(' · ') || '暂无词条';
+  ctx.fillText(`当前秘传: ${perkNames}`, W / 2, 102);
+
+  const opts = [
+    '继续战斗 · RESUME GAME [ESC/P]',
+    `切换音乐音效 · AUDIO: ${gs.muted ? 'OFF' : 'ON'} [M]`,
+    '重新挑战本关 · RESTART STAGE [R]',
+    '返回街机标题 · QUIT TO TITLE'
+  ];
+  opts.forEach((op, i) => {
+    const sel = gs.pauseIndex === i;
+    const ry = 114 + i * 24;
+    pxRect(ctx, 136, ry, 240, 20, sel ? 'rgba(255, 209, 102, 0.25)' : 'rgba(38, 30, 58, 0.9)');
+    ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
+    ctx.font = 'bold 9px "Noto Sans SC", monospace';
+    ctx.fillText(`${sel ? '> ' : ''}${op}`, W / 2, ry + 13);
+  });
+  ctx.textAlign = 'left';
+}
+
+function drawVictoryScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(16, 28, 24, 0.84)');
+  pxRect(ctx, 56, 34, 400, 220, 'rgba(20, 35, 28, 0.96)');
+  pxRect(ctx, 56, 34, 400, 3, '#ffd166');
+
+  drawDurianBall(ctx, 96, 74, DURIAN_VARIETIES.musang, gs.time * 3, true);
+  drawDurianBall(ctx, 416, 74, DURIAN_VARIETIES.blackthorn, -gs.time * 3, true);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 20px "Noto Sans SC", monospace';
+  ctx.fillText(
+    gs.mode === 'boss_rush' ? '五王连战传说达成!!' : 'PENANG LIBERATED!! 槟城大获全胜!!',
+    W / 2,
+    68
+  );
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText('宇宙暴君佐贡已被神山黑刺与猫山王彻底轰回老家！', W / 2, 94);
+  ctx.fillText('全岛阿伯齐聚汕头街夜市：炒粿条、煎蕊、榴莲今晚免单！！', W / 2, 112);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText(`FINAL SCORE: ${gs.score}   |   MAX COMBO: ${gs.bestRunCombo} HIT`, W / 2, 142);
+
+  ctx.fillStyle = '#ffbe0b';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText(`本局荣誉结算: 共斩获 +${gs.runStarsEarned} 枚金榴莲星章 (库存 ${gs.save.stars})!`, W / 2, 168);
+
+  ctx.fillStyle = '#72efdd';
+  ctx.font = '8px "Noto Sans SC", monospace';
+  ctx.fillText('提示: 可去【永久天赋树】强化角色，或挑战【绝命榴莲王】难度 & 夜市无尽肉鸽!', W / 2, 196);
+
+  ctx.fillStyle = Math.floor(gs.time * 4) % 2 === 0 ? '#ffd166' : '#a3e635';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText('按 [Space / Enter / 左键] 凯旋返回主菜单！', W / 2, 232);
+  ctx.textAlign = 'left';
+}
+
+function drawGameOverScreen(ctx, gs) {
+  pxRect(ctx, 0, 0, W, H, 'rgba(24, 6, 12, 0.80)');
+  pxRect(ctx, 86, 56, 340, 176, 'rgba(40, 12, 20, 0.96)');
+  pxRect(ctx, 86, 56, 340, 3, '#ef233c');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ef233c';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(gs.mode === 'endless' ? 'SURVIVAL ENDED' : 'MISSION FAILED', W / 2, 92);
+
+  ctx.fillStyle = '#f8f0d8';
+  ctx.font = '10px "Noto Sans SC", monospace';
+  if (gs.mode === 'endless') {
+    ctx.fillText(`你在汕头街无尽狂潮中英勇坚守到了第 ${gs.endlessWave} 波！`, W / 2, 118);
+  } else {
+    ctx.fillText('英雄倒在了榴莲壳旁… 但挣到的金榴莲星章已永久入库！', W / 2, 118);
+  }
+
+  ctx.fillStyle = '#a3e635';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText(`SCORE: ${gs.score}   |   本局收获星章: +${gs.runStarsEarned}`, W / 2, 146);
+
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 11px "Noto Sans SC", monospace';
+  ctx.fillText('[R / J / 左键] 原地投币再战本关！', W / 2, 182);
+  ctx.fillStyle = '#caf0f8';
+  ctx.font = '9px "Noto Sans SC", monospace';
+  ctx.fillText('[ESC / Space] 返回标题去阿伯茶室点永久天赋!', W / 2, 208);
+  ctx.textAlign = 'left';
+}

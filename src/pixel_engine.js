@@ -1,6 +1,6 @@
-// SNK / Neo-Geo Style Pixel Art Baking Engine
+// SNK / Neo-Geo Style Pixel Art Baking Engine (v1.1 HD Pixel Asset Edition)
 // Provides offscreen pixel-grid canvases, automatic 1px Sel-Out dark outlines,
-// Bayer 4x4 dithering, metallic/organic color ramps, and Metal Slug fireball sprites.
+// Bayer 4x4 dithering, metallic/organic color ramps, elemental blasts & debris sprites.
 
 const BAYER4 = [
   [0, 8, 2, 10],
@@ -78,6 +78,7 @@ export function dot(cx, x, y, col) {
 
 // Draw a Bayer-dithered gradient band onto a canvas context
 export function ditherBand(cx, x, y, w, h, colA, colB) {
+  if (w <= 0 || h <= 0) return;
   const [r1, g1, b1] = hexToRgb(colA);
   const [r2, g2, b2] = hexToRgb(colB);
   const img = cx.getImageData(x, y, w, h);
@@ -97,7 +98,7 @@ export function ditherBand(cx, x, y, w, h, colA, colB) {
   cx.putImageData(img, x, y);
 }
 
-// Draw a shaded 3D-lit pixel sphere (great for brains, metal domes, lanterns, explosion puffs, durians!)
+// Draw a shaded 3D-lit pixel sphere (brains, metal domes, lanterns, explosion puffs, durians!)
 // ramp = [deepShadow, midShadow, base, highlight, specular]
 export function shadedBall(cx, cx0, cy0, r, ramp, lightX = -0.45, lightY = -0.55) {
   const r2 = r * r;
@@ -108,7 +109,6 @@ export function shadedBall(cx, cx0, cy0, r, ramp, lightX = -0.45, lightY = -0.55
       const nx = dx / r;
       const ny = dy / r;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      // Lambert + dither
       const lum = nx * lightX + ny * lightY + nz * 0.72;
       const bayer = ((BAYER4[(cy0 + dy) & 3][(cx0 + dx) & 3] / 16) - 0.5) * 0.18;
       const v = lum + bayer;
@@ -126,20 +126,33 @@ export function shadedBall(cx, cx0, cy0, r, ramp, lightX = -0.45, lightY = -0.55
   }
 }
 
-// Bake Metal Slug signature 8-frame billowing fireball -> dark smoke explosion sheet!
-export function bakeExplosionFrames() {
-  const frames = [];
-  const ramps = [
-    ['#ff9e00', '#ffbe0b', '#fff3b0', '#ffffff', '#ffffff'],
-    ['#d00000', '#fb5607', '#ffbe0b', '#fff3b0', '#ffffff'],
-    ['#6a040f', '#d00000', '#fb5607', '#ffbe0b', '#fff3b0'],
-    ['#370617', '#6a040f', '#dc2f02', '#f48c06', '#ffba08'],
-    ['#241926', '#3d2638', '#9d0208', '#e85d04', '#faa307'],
-    ['#1b1521', '#2d2433', '#4a3b4f', '#9d0208', '#dc2f02'],
-    ['#16121c', '#25202e', '#3c3547', '#564d63', '#6c627a'],
-    ['#16121c', '#201b29', '#2f293b', '#413a4f', '#413a4f']
-  ];
+// Draw a 5-tone shaded metallic/stone cylinder (great for cannons, temple pillars, pipes, boilers)
+export function shadedCylinder(cx, x, y, w, h, ramp, horizontal = false) {
+  if (horizontal) {
+    for (let row = 0; row < h; row++) {
+      const t = h <= 1 ? 0.5 : row / (h - 1);
+      const col =
+        t < 0.16 ? ramp[2] :
+        t < 0.34 ? ramp[4] :
+        t < 0.55 ? ramp[3] :
+        t < 0.80 ? ramp[1] : ramp[0];
+      px(cx, x, y + row, w, 1, col);
+    }
+  } else {
+    for (let colIdx = 0; colIdx < w; colIdx++) {
+      const t = w <= 1 ? 0.5 : colIdx / (w - 1);
+      const col =
+        t < 0.16 ? ramp[2] :
+        t < 0.34 ? ramp[4] :
+        t < 0.55 ? ramp[3] :
+        t < 0.80 ? ramp[1] : ramp[0];
+      px(cx, x + colIdx, y, 1, h, col);
+    }
+  }
+}
 
+function bakeBillowSequence(ramps, outlineUntil = 6) {
+  const frames = [];
   const blobs = [
     { ox: 0, oy: 0, r: 12 },
     { ox: -7, oy: 3, r: 9 },
@@ -148,24 +161,65 @@ export function bakeExplosionFrames() {
     { ox: 5, oy: -6, r: 8 }
   ];
 
-  for (let f = 0; f < 8; f++) {
+  for (let f = 0; f < ramps.length; f++) {
     const grow = 1 + f * 0.14;
     const sprite = bakeSprite(48, 48, (cx) => {
       for (const b of blobs) {
         const bx = 24 + b.ox * grow;
         const by = 26 + b.oy * grow - f * 1.4;
         const br = Math.max(2, Math.round(b.r * (f < 5 ? 1 + f * 0.06 : 1.3 - (f - 4) * 0.18)));
-        // Erode outer blobs on late smoke frames
         if (f >= 6 && Math.abs(b.ox) > 6) continue;
         shadedBall(cx, bx, by, br, ramps[f], -0.3, -0.6);
       }
-    }, f < 6 ? '#140c1c' : null);
+    }, f < outlineUntil ? '#140c1c' : null);
     frames.push(sprite);
   }
   return frames;
 }
 
-// Bake flying pixel debris sprites (steel rivets, frying wok, plastic kopitiam stool, durian husk, wood plank!)
+// Bake Metal Slug signature 8-frame billowing fireball -> dark smoke explosion sheet!
+export function bakeExplosionFrames() {
+  return bakeBillowSequence([
+    ['#ff9e00', '#ffbe0b', '#fff3b0', '#ffffff', '#ffffff'],
+    ['#d00000', '#fb5607', '#ffbe0b', '#fff3b0', '#ffffff'],
+    ['#6a040f', '#d00000', '#fb5607', '#ffbe0b', '#fff3b0'],
+    ['#370617', '#6a040f', '#dc2f02', '#f48c06', '#ffba08'],
+    ['#241926', '#3d2638', '#9d0208', '#e85d04', '#faa307'],
+    ['#1b1521', '#2d2433', '#4a3b4f', '#9d0208', '#dc2f02'],
+    ['#16121c', '#25202e', '#3c3547', '#564d63', '#6c627a'],
+    ['#16121c', '#201b29', '#2f293b', '#413a4f', '#413a4f']
+  ], 6);
+}
+
+// Bake Elemental Reaction Explosion Frames (Thermobaric Bio-Flame & Cryo Shatter!)
+export function bakeSpecialExplosionSets() {
+  return {
+    // Bio-Gas + Fire = Purple-Lime-Gold Thermobaric Blast!
+    thermobaric: bakeBillowSequence([
+      ['#a3e635', '#bef264', '#fef08a', '#ffffff', '#ffffff'],
+      ['#7209b7', '#b5179e', '#a3e635', '#fef08a', '#ffffff'],
+      ['#3c096c', '#7209b7', '#f72585', '#a3e635', '#fff3b0'],
+      ['#240046', '#5a189a', '#b5179e', '#ff9e00', '#fde047'],
+      ['#1b1528', '#3c096c', '#7b2cbf', '#e85d04', '#ffbe0b'],
+      ['#161224', '#2b1e3d', '#5a189a', '#9d4edd', '#f72585'],
+      ['#14101f', '#221a30', '#3d3154', '#5c4b7d', '#7b68a1'],
+      ['#14101f', '#1c1629', '#2d2440', '#3f3459', '#3f3459']
+    ], 6),
+    // Cryo Freeze Shatter Burst!
+    cryo: bakeBillowSequence([
+      ['#00b4d8', '#90e0ef', '#caf0f8', '#ffffff', '#ffffff'],
+      ['#0077b6', '#00b4d8', '#90e0ef', '#ffffff', '#ffffff'],
+      ['#023e8a', '#0077b6', '#48cae4', '#caf0f8', '#ffffff'],
+      ['#03045e', '#023e8a', '#0096c7', '#90e0ef', '#caf0f8'],
+      ['#141b38', '#1d2d5c', '#0077b6', '#48cae4', '#90e0ef'],
+      ['#141b38', '#1b2647', '#2b3d6b', '#48cae4', '#90e0ef'],
+      ['#121629', '#1c233d', '#2b3559', '#41507d', '#5c6f9e'],
+      ['#121629', '#191f36', '#252d4a', '#323d61', '#323d61']
+    ], 5)
+  };
+}
+
+// Bake flying pixel debris sprites
 export function bakeDebrisSprites() {
   return {
     rivet: bakeSprite(8, 8, (cx) => {
@@ -177,14 +231,12 @@ export function bakeDebrisSprites() {
       px(cx, 2, 2, 6, 1, '#dda15e');
     }),
     stool: bakeSprite(12, 12, (cx) => {
-      // Iconic Malaysian red plastic hawker stool flying in the air!
       px(cx, 2, 2, 8, 3, '#e63946');
       px(cx, 3, 2, 6, 1, '#ff758f');
       px(cx, 3, 5, 2, 5, '#c1121f');
       px(cx, 7, 5, 2, 5, '#9b2226');
     }),
     wok: bakeSprite(14, 10, (cx) => {
-      // Penang Char Koay Teow black iron wok!
       px(cx, 2, 4, 10, 4, '#343a40');
       px(cx, 4, 7, 6, 2, '#212529');
       px(cx, 3, 4, 4, 1, '#adb5bd');
@@ -192,12 +244,39 @@ export function bakeDebrisSprites() {
       px(cx, 11, 3, 2, 2, '#495057');
     }),
     husk: bakeSprite(10, 10, (cx) => {
-      // Cracked thorny durian shell chunk!
       px(cx, 2, 3, 6, 5, '#4f772d');
       px(cx, 3, 5, 4, 2, '#fef08a');
       dot(cx, 2, 2, '#31572c');
       dot(cx, 5, 1, '#31572c');
       dot(cx, 7, 2, '#31572c');
+    }),
+    ice_shard: bakeSprite(9, 9, (cx) => {
+      px(cx, 2, 2, 5, 5, '#48cae4');
+      px(cx, 3, 1, 3, 5, '#caf0f8');
+      dot(cx, 3, 2, '#ffffff');
+    }),
+    wafer: bakeSprite(10, 10, (cx) => {
+      // Iridescent Bayan Lepas silicon wafer shard!
+      px(cx, 2, 2, 6, 6, '#3a0ca3');
+      px(cx, 3, 3, 4, 2, '#4cc9f0');
+      px(cx, 2, 5, 5, 1, '#f72585');
+      dot(cx, 4, 4, '#ffffff');
+    }),
+    tile_gold: bakeSprite(10, 7, (cx) => {
+      // Kek Lok Si golden glazed pagoda tile!
+      px(cx, 1, 2, 8, 3, '#ca8a04');
+      px(cx, 2, 1, 6, 2, '#fde047');
+      dot(cx, 4, 1, '#ffffff');
+    }),
+    shell_brass: bakeSprite(7, 5, (cx) => {
+      px(cx, 1, 1, 5, 3, '#eab308');
+      px(cx, 2, 1, 3, 1, '#ffffff');
+    }),
+    teacup: bakeSprite(9, 9, (cx) => {
+      // Traditional Nanyang green-floral kopitiam porcelain cup!
+      px(cx, 2, 2, 5, 5, '#f8f9fa');
+      px(cx, 2, 4, 5, 2, '#2d6a4f');
+      dot(cx, 7, 3, '#ced4da');
     })
   };
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>榴莲弹头：保卫槟城 | DURIAN SLUG: PENANG DEFENSE</title>
+  <title>榴莲弹头：保卫槟城 v1.0 | DURIAN SLUG: PENANG LIBERATION</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <style>
     * {
@@ -43,7 +43,6 @@
       image-rendering: crisp-edges;
       cursor: crosshair;
     }
-    /* Subtle CRT scanlines toggleable feel */
     #scanlines {
       pointer-events: none;
       position: absolute;
@@ -60,12 +59,12 @@
       margin-top: 10px;
       display: flex;
       flex-wrap: wrap;
-      gap: 10px 18px;
+      gap: 8px 14px;
       justify-content: center;
-      font-size: 13px;
+      font-size: 12px;
       color: #d6cfa8;
       background: #191524;
-      padding: 8px 16px;
+      padding: 8px 14px;
       border-radius: 6px;
       border: 1px solid #38304c;
       max-width: 1152px;
@@ -77,33 +76,34 @@
       border: 1px solid #6c5d8c;
       border-bottom-width: 3px;
       border-radius: 4px;
-      padding: 1px 6px;
+      padding: 1px 5px;
       font-weight: bold;
-      font-size: 12px;
+      font-size: 11px;
       margin-right: 3px;
     }
     .tag-bio { color: #a8ff3e; font-weight: bold; }
     .tag-heal { color: #ff6b8b; font-weight: bold; }
     .tag-gold { color: #ffd84d; font-weight: bold; }
+    .tag-cyan { color: #72efdd; font-weight: bold; }
   </style>
 </head>
 <body>
   <div id="cabinet">
-    <canvas id="gameCanvas" width="512" height="288"></canvas>
+    <canvas id="gameCanvas" width="1024" height="576"></canvas>
     <div id="scanlines"></div>
   </div>
 
   <div id="controls-bar">
-    <span><span class="key">A/D</span>或<span class="key">←/→</span>移动</span>
-    <span><span class="key">W/S</span>瞄准方向</span>
-    <span><span class="key">K</span>/<span class="key">Space</span>跳跃</span>
-    <span><span class="key">J</span>/<span class="key">左键</span>挥甩榴莲（<b>长按蓄力大风车弹反子弹！</b>）</span>
-    <span class="tag-bio"><span class="key">U</span>/<span class="key">右键</span>投掷生化毒榴莲</span>
-    <span class="tag-heal"><span class="key">L</span>劈开榴莲狂炫回血+叠上火狂暴</span>
-    <span class="tag-gold"><span class="key">1-4</span>/<span class="key">Q</span>切换榴莲品种</span>
-    <span><span class="key">R</span>重开</span>
+    <span><span class="key">A/D</span>移动 <span class="key">W/S</span>瞄准/下跳</span>
+    <span><span class="key">K</span>/<span class="key">Space</span>跳跃(阿南二段跳)</span>
+    <span><span class="key">J</span>/<span class="key">左键</span>挥锤(<b>长按大风车弹反!</b>)</span>
+    <span class="tag-bio"><span class="key">U</span>/<span class="key">右键</span>英雄副武(毒火连环爆!)</span>
+    <span class="tag-cyan"><span class="key">F</span>驾花三轮/铁锅机甲(<b>W/鼠标360°防空扫射+弃车自爆!</b>)</span>
+    <span class="tag-heal"><span class="key">L</span>炫榴莲回血+上火狂暴</span>
+    <span class="tag-gold"><span class="key">1-6</span>/<span class="key">Q/E</span>切6款榴莲</span>
+    <span><span class="key">M</span>音乐 <span class="key">P</span>/<span class="key">ESC</span>暂停</span>
   </div>
 
-  <script type="module" src="./src/game.js?v=2"></script>
+  <script type="module" src="./src/game.js?v=5"></script>
 </body>
 </html>

@@ -1,16 +1,20 @@
-// Neo-Geo / Arcade style Web Audio synthesizer + Metal Slug voice stingers
+// Neo-Geo / Arcade style Web Audio synthesizer + Metal Slug voice stingers + BGM hook
+import { ArcadeBGM } from './bgm.js?v=5';
 
 class ArcadeAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.bgm = new ArcadeBGM(this);
   }
 
   init() {
-    if (!this.ctx) {
+    if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
-        this.ctx = new AudioCtx();
+        try {
+          this.ctx = new AudioCtx();
+        } catch (_) {}
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -18,10 +22,20 @@ class ArcadeAudio {
     }
   }
 
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    return this.muted;
+  }
+
   announce(text, pitch = 0.85, rate = 1.15) {
-    if (this.muted) return;
+    if (this.muted || typeof window === 'undefined') return;
     try {
-      if ('speechSynthesis' in window) {
+      if ('speechSynthesis' in window && window.speechSynthesis) {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'en-US';
@@ -61,7 +75,7 @@ class ArcadeAudio {
     if (!this.ctx) return;
 
     const t0 = this.ctx.currentTime + delay;
-    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
@@ -109,6 +123,33 @@ class ArcadeAudio {
     this.tone('triangle', 1200, 880, 0.08, 0.15, 0.03);
   }
 
+  gatling() {
+    this.noise(0.045, 0.16, 2600);
+    this.tone('square', 280, 95, 0.045, 0.15);
+  }
+
+  mortarLaunch() {
+    this.noise(0.14, 0.22, 950);
+    this.tone('triangle', 180, 68, 0.16, 0.24);
+  }
+
+  zap() {
+    this.tone('sawtooth', 980, 260, 0.09, 0.17);
+    this.tone('square', 1420, 520, 0.07, 0.13, 0.03);
+  }
+
+  freezeShatter() {
+    this.noise(0.16, 0.24, 4200);
+    this.tone('sine', 1200, 2200, 0.08, 0.16);
+    this.tone('triangle', 1760, 880, 0.12, 0.14, 0.04);
+  }
+
+  thermobaricBoom() {
+    this.noise(0.68, 0.5, 950);
+    this.tone('sawtooth', 165, 24, 0.58, 0.36);
+    this.tone('square', 330, 55, 0.38, 0.24, 0.06);
+  }
+
   explosion(big = false) {
     this.noise(big ? 0.55 : 0.32, big ? 0.45 : 0.32, big ? 800 : 1100);
     this.tone('sawtooth', big ? 130 : 170, 28, big ? 0.48 : 0.28, 0.32);
@@ -121,17 +162,16 @@ class ArcadeAudio {
   }
 
   eatDurian() {
-    // Crunchy split + happy arcade heal arpeggio
     this.noise(0.08, 0.2, 1600);
     this.tone('square', 330, 440, 0.08, 0.18, 0.04);
     this.tone('square', 440, 587, 0.08, 0.18, 0.12);
     this.tone('square', 587, 880, 0.16, 0.22, 0.20);
   }
 
-  overheat() {
+  overheat(voiceLine = 'SUPER DURIAN FEVER!') {
     this.tone('sawtooth', 220, 660, 0.28, 0.25);
     this.tone('square', 440, 880, 0.32, 0.22, 0.08);
-    this.announce('SUPER DURIAN FEVER!', 0.7, 1.1);
+    this.announce(voiceLine, 0.72, 1.1);
   }
 
   pickup(voiceText) {
@@ -139,6 +179,29 @@ class ArcadeAudio {
     this.tone('square', 659, 784, 0.07, 0.18, 0.07);
     this.tone('square', 784, 1046, 0.15, 0.22, 0.14);
     if (voiceText) this.announce(voiceText, 0.78, 1.18);
+  }
+
+  coin() {
+    this.tone('square', 987, 1318, 0.06, 0.12);
+  }
+
+  menuMove() {
+    this.tone('square', 440, 520, 0.045, 0.11);
+  }
+
+  menuConfirm() {
+    this.tone('square', 523, 784, 0.06, 0.14);
+    this.tone('square', 784, 1046, 0.1, 0.16, 0.05);
+  }
+
+  stageClearFanfare() {
+    const notes = [523, 659, 784, 1046, 784, 1046];
+    const durs = [0.11, 0.11, 0.11, 0.22, 0.11, 0.36];
+    let t = 0;
+    for (let i = 0; i < notes.length; i++) {
+      this.tone('square', notes[i], notes[i], durs[i], 0.2, t);
+      t += durs[i] + 0.02;
+    }
   }
 
   alienScream() {
