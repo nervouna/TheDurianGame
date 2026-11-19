@@ -5,10 +5,15 @@
 # 榴莲弹头：保卫槟城 `v1.1 HD Pixel Edition`
 ### **DURIAN SLUG: PENANG LIBERATION**
 
+[![Play Online](https://img.shields.io/badge/🎮_PLAY_NOW-在线即点即玩_(GitHub_Pages)-ffbe0b?style=for-the-badge)](https://nervouna.github.io/TheDurianGame/)
+
 [![CI](https://github.com/nervouna/TheDurianGame/actions/workflows/ci.yml/badge.svg)](https://github.com/nervouna/TheDurianGame/actions/workflows/ci.yml)
+[![Pages](https://github.com/nervouna/TheDurianGame/actions/workflows/pages.yml/badge.svg)](https://nervouna.github.io/TheDurianGame/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-ffd166.svg)](./LICENSE)
 [![Engine](https://img.shields.io/badge/Engine-HTML5_1024x576_HD_Canvas_%2B_WebAudio-a3e635.svg)](./src/game.js)
 [![Made in Penang](https://img.shields.io/badge/Crafted_in-Penang_🇲🇾-e63946.svg)](#五大槟城战役关卡--5-penang-campaign-missions)
+
+### 👉 **[立即在浏览器开玩 | PLAY IN BROWSER: https://nervouna.github.io/TheDurianGame/](https://nervouna.github.io/TheDurianGame/)** 👈
 
 **外星军团全面入侵槟城！操起铁链拴着的带刺榴莲流星锤、跳上武装花布三轮车与铁锅重装机甲，用「物理重锤 + 元素化学连环爆 + 夜市肉鸽构筑」从乔治市一路杀穿浮罗山背外星母巢！**  
 *An SNK Metal Slug / CPS2–inspired 2D run-and-gun & roguelite arcade campaign set across Penang, Malaysia — featuring 28 custom 32-bit pixel-art sprites & parallax backgrounds on a crisp `1024×576` HD canvas with figure-ground silhouette rim lighting and synthesized Neo-Geo Heavy Metal + Nanyang BGM.*
@@ -68,7 +73,11 @@
 
 ## 快速开玩 | Quick Start
 
-本项目基于原生 ES Modules、HTML5 Canvas 与 Web Audio API，**零外部依赖、无需构建打包**。在项目根目录启动任意静态服务器即可开玩：
+- **方式一：在线即点即玩（推荐，无需安装）**  
+  直接点击打开 👉 **[https://nervouna.github.io/TheDurianGame/](https://nervouna.github.io/TheDurianGame/)**
+
+- **方式二：本地极速运行**  
+  本项目基于原生 ES Modules、HTML5 Canvas 与 Web Audio API，**零外部依赖、无需构建打包**。在项目根目录启动任意静态服务器即可开玩：
 
 ```bash
 git clone https://github.com/nervouna/TheDurianGame.git
