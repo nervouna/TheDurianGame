@@ -152,6 +152,7 @@ function bakeHeroHeads() {
 
       if (mode === 'eat') {
         px(cx, 13, 10, 4, 1, '#140f1d');
+        px(cx, 14, 13, 4, 4, skinHi);
         px(cx, 12, 13, 8, 6, '#800f2f');
         px(cx, 15, 13, 6, 5, '#fde047');
         px(cx, 16, 14, 4, 2, '#ffffff');
@@ -162,6 +163,27 @@ function bakeHeroHeads() {
         px(cx, 12, 14, 6, 5, '#6a040f');
         px(cx, 13, 14, 4, 1, '#ffffff');
         px(cx, 13, 18, 4, 1, '#ff758f');
+      } else if (mode === 'hurt') {
+        px(cx, 12, 10, 2, 1, '#140f1d');
+        px(cx, 14, 11, 2, 1, '#140f1d');
+        px(cx, 12, 12, 2, 1, '#140f1d');
+        px(cx, 12, 16, 5, 2, '#ffffff');
+        px(cx, 13, 16, 3, 1, '#6a040f');
+        px(cx, 8, 12, 2, 3, '#72efdd');
+        dot(cx, 8, 12, '#ffffff');
+      } else if (mode === 'overheat') {
+        px(cx, 12, 9, 5, 1, '#590d22');
+        px(cx, 13, 10, 4, 3, '#ffbe0b');
+        px(cx, 15, 10, 2, 2, '#ffffff');
+        px(cx, 12, 15, 6, 3, '#fb5607');
+        px(cx, 13, 15, 4, 1, '#ffffff');
+      } else if (mode === 'grin') {
+        px(cx, 12, 8, 5, 1, '#140f1d');
+        px(cx, 13, 10, 4, 3, '#ffffff');
+        px(cx, 15, 10, 2, 2, '#140f1d');
+        px(cx, 12, 15, 5, 2, '#140f1d');
+        px(cx, 13, 15, 4, 1, '#ffffff');
+        dot(cx, 17, 14, '#ffffff');
       } else {
         px(cx, 12, 9, 5, 1, '#140f1d');
         px(cx, 13, 10, 4, 3, '#ffffff');
@@ -175,7 +197,10 @@ function bakeHeroHeads() {
     out[h] = {
       normal: makeHead(h, 'normal'),
       roar: makeHead(h, 'roar'),
-      eat: makeHead(h, 'eat')
+      eat: makeHead(h, 'eat'),
+      hurt: makeHead(h, 'hurt'),
+      overheat: makeHead(h, 'overheat'),
+      grin: makeHead(h, 'grin')
     };
   }
   return out;

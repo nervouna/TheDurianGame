@@ -49,130 +49,488 @@ function getComboRank(combo) {
   return { grade: 'C', word: 'HIT!', col: '#ffffff' };
 }
 
+const PORTRAIT_THEMES = {
+  hurt: { border: '#ef233c', bg: '#2b0d1a', bandHi: '#ff758f' },
+  overheat: { border: '#ff9f1c', bg: '#2f140a', bandHi: '#fef08a' },
+  eating: { border: '#a3e635', bg: '#182818', bandHi: '#fef08a' },
+  roaring: { border: '#ffbe0b', bg: '#2c1228', bandHi: '#ffffff' },
+  grin: { border: '#72efdd', bg: '#122634', bandHi: '#ffffff' },
+  normal: { border: '#ffd166', bg: '#1b1530', bandHi: '#ffffff' }
+};
+
+export function getHeroPortraitMood(hero, gs = {}) {
+  if (!hero) return 'normal';
+  if ((hero.hurtTimer || 0) > 0 || (hero.invuln || 0) > 0.6) {
+    return 'hurt';
+  }
+  if ((hero.overheatTimer || 0) > 0) {
+    return 'overheat';
+  }
+  if ((hero.eatAnim || 0) > 0) {
+    return 'eating';
+  }
+
+  const flail = gs?.flail || hero.flail;
+  const flailRoaring =
+    Boolean(
+      flail &&
+        (flail.state === 'swing' || flail.state === 'spin' || flail.state === 'heavy_release')
+    ) || Boolean(hero.roaring);
+  const veh = hero.vehicle;
+  const vehicleFiring = Boolean(
+    veh && ((veh.muzzleTimer || 0) > 0 || (veh.mortarCd || 0) > 0.6)
+  );
+  const boss = gs?.bossRef;
+  const bossLowHp = Boolean(
+    boss && boss.hp > 0 && boss.maxHp > 0 && boss.hp < boss.maxHp * 0.5
+  );
+  if (flailRoaring || vehicleFiring || bossLowHp) {
+    return 'roaring';
+  }
+
+  const powSalute =
+    Array.isArray(gs?.pows) &&
+    gs.pows.some((pow) => pow && pow.state === 'salute' && (pow.timer || 0) > 0);
+  if (
+    (gs?.combo || 0) >= 8 ||
+    Boolean(hero.vehicle) ||
+    gs?.state === 'stage_clear' ||
+    (gs?.rescueTimer || 0) > 0 ||
+    powSalute
+  ) {
+    return 'grin';
+  }
+
+  return 'normal';
+}
+
+function drawHeroPortrait(ctx, x, y, hero, gs, mood) {
+  const time = Number(gs?.time) || 0;
+  const heroId = hero?.heroId || 'ah_keong';
+  const theme = PORTRAIT_THEMES[mood] || PORTRAIT_THEMES.normal;
+  const pulse = Math.floor(time * 12) % 2 === 0;
+  const frameCol =
+    mood === 'overheat'
+      ? pulse
+        ? '#ffbe0b'
+        : '#fb5607'
+      : mood === 'hurt'
+      ? pulse
+        ? '#ef233c'
+        : '#ffffff'
+      : theme.border;
+
+  pxRect(ctx, x, y, 26, 26, '#0d0918');
+  pxRect(ctx, x + 1, y + 1, 24, 24, frameCol);
+  pxRect(ctx, x + 2, y + 2, 22, 22, theme.bg);
+  pxRect(ctx, x + 2, y + 2, 22, 2, 'rgba(255, 255, 255, 0.14)');
+
+  if (mood === 'roaring') {
+    for (let i = 0; i < 4; i++) {
+      const ly = y + 4 + i * 5;
+      const shift = Math.round((time * 48 + i * 5) % 10);
+      pxRect(ctx, x + 2 + shift, ly, 8, 1, 'rgba(255, 209, 102, 0.55)');
+    }
+  } else if (mood === 'overheat') {
+    const flicker = Math.round(Math.sin(time * 24) * 1.5);
+    pxRect(ctx, x + 3, y + 4 + flicker, 20, 18, 'rgba(251, 86, 7, 0.35)');
+    pxRect(ctx, x + 4, y + 3, 2, 2, '#ffbe0b');
+    pxRect(ctx, x + 20, y + 5 - flicker, 2, 2, '#ffffff');
+    pxRect(ctx, x + 3, y + 18, 2, 2, '#ffbe0b');
+  }
+
+  const shakeX = mood === 'hurt' ? (pulse ? -1 : 1) : 0;
+  const chompY = mood === 'eating' ? (pulse ? -1 : 0) : 0;
+  const ix = x + 2 + shakeX;
+  const iy = y + 2;
+
+  const skin = heroId === 'anand' ? '#9c5a34' : heroId === 'mei_ling' ? '#f2c6a0' : '#e09f6d';
+  const skinDk = heroId === 'anand' ? '#6f3b1e' : heroId === 'mei_ling' ? '#d49a6a' : '#ba7a4c';
+  const skinHi = heroId === 'anand' ? '#c68256' : heroId === 'mei_ling' ? '#ffe5d0' : '#f3ba8c';
+
+  // Neck & shoulder collar
+  pxRect(ctx, ix + 6, iy + 18, 10, 4, skinDk);
+  const collarCol =
+    heroId === 'mei_ling' ? '#d62828' : heroId === 'anand' ? '#f59e0b' : '#e9ecef';
+  pxRect(ctx, ix + 3, iy + 19, 16, 3, collarCol);
+
+  // Face block
+  pxRect(ctx, ix + 5, iy + 6 + chompY, 12, 13, skin);
+  pxRect(ctx, ix + 5, iy + 6 + chompY, 3, 13, skinDk);
+  pxRect(ctx, ix + 14, iy + 8 + chompY, 3, 9, skinHi);
+  pxRect(ctx, ix + 4, iy + 11 + chompY, 2, 3, skinDk);
+  pxRect(ctx, ix + 16, iy + 11 + chompY, 2, 3, skinHi);
+
+  // Hero-specific hair & headband/bandana
+  if (heroId === 'mei_ling') {
+    pxRect(ctx, ix + 5, iy + 1, 6, 4, '#1a1826');
+    pxRect(ctx, ix + 2, iy + 2, 4, 2, '#52b788');
+    pxRect(ctx, ix + 5, iy + 3, 12, 4, '#1a1826');
+    pxRect(ctx, ix + 4, iy + 5, 14, 3, '#e63946');
+    pxRect(ctx, ix + 7, iy + 5, 9, 1, '#ffd166');
+  } else if (heroId === 'anand') {
+    pxRect(ctx, ix + 5, iy + 1, 12, 5, '#14121f');
+    pxRect(ctx, ix + 4, iy + 3, 14, 3, '#14121f');
+    pxRect(ctx, ix + 8, iy + 2, 4, 1, '#4a4e69');
+    pxRect(ctx, ix + 4, iy + 5, 14, 3, '#00b4d8');
+    pxRect(ctx, ix + 7, iy + 5, 9, 1, '#ffd166');
+  } else {
+    pxRect(ctx, ix + 4, iy + 1, 14, 5, '#1a1826');
+    pxRect(ctx, ix + 6, iy + 1, 4, 3, '#1a1826');
+    pxRect(ctx, ix + 12, iy + 1, 4, 3, '#1a1826');
+    pxRect(ctx, ix + 8, iy + 2, 3, 1, '#4a4e69');
+    pxRect(ctx, ix + 4, iy + 5, 14, 3, '#d62828');
+    pxRect(ctx, ix + 7, iy + 5, 9, 1, '#ff595e');
+    pxRect(ctx, ix + 2, iy + 7, 2, 3, '#9b2226');
+  }
+
+  // Normal mood headband glare sweep
+  if (mood === 'normal') {
+    const glareX = ix + 5 + Math.floor((time * 16) % 10);
+    pxRect(ctx, glareX, iy + 5, 2, 2, '#ffffff');
+  }
+
+  // Facial features per mood
+  const fy = iy + chompY;
+  if (mood === 'hurt') {
+    // > < wince eyes + grimace + sweat drop
+    pxRect(ctx, ix + 7, fy + 10, 2, 1, '#140f1d');
+    pxRect(ctx, ix + 9, fy + 11, 1, 1, '#140f1d');
+    pxRect(ctx, ix + 7, fy + 12, 2, 1, '#140f1d');
+
+    pxRect(ctx, ix + 14, fy + 10, 2, 1, '#140f1d');
+    pxRect(ctx, ix + 13, fy + 11, 1, 1, '#140f1d');
+    pxRect(ctx, ix + 14, fy + 12, 2, 1, '#140f1d');
+
+    pxRect(ctx, ix + 9, fy + 15, 6, 2, '#ffffff');
+    pxRect(ctx, ix + 11, fy + 15, 2, 2, '#6a040f');
+
+    const sweatY = fy + 9 + (pulse ? 1 : 0);
+    pxRect(ctx, ix + 17, sweatY, 2, 4, '#72efdd');
+    pxRect(ctx, ix + 17, sweatY, 1, 1, '#ffffff');
+  } else if (mood === 'overheat') {
+    // Fierce angled brows + glowing amber/white eyes + roaring flame grin
+    pxRect(ctx, ix + 7, fy + 9, 3, 1, '#590d22');
+    pxRect(ctx, ix + 13, fy + 9, 3, 1, '#590d22');
+    pxRect(ctx, ix + 7, fy + 10, 3, 3, '#ffbe0b');
+    pxRect(ctx, ix + 13, fy + 10, 3, 3, '#ffbe0b');
+    pxRect(ctx, ix + 8, fy + 11, 1, 1, '#ffffff');
+    pxRect(ctx, ix + 14, fy + 11, 1, 1, '#ffffff');
+
+    pxRect(ctx, ix + 9, fy + 15, 6, 3, '#fb5607');
+    pxRect(ctx, ix + 10, fy + 15, 4, 1, '#ffffff');
+    pxRect(ctx, ix + 10, fy + 17, 4, 1, '#ffbe0b');
+  } else if (mood === 'eating') {
+    // Happy ^ ^ eyes + puffed chomping cheeks + golden durian pulp + sparkle
+    pxRect(ctx, ix + 7, fy + 10, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 13, fy + 10, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 6, fy + 12, 3, 3, skinHi);
+    pxRect(ctx, ix + 15, fy + 12, 3, 3, skinHi);
+    pxRect(ctx, ix + 9, fy + 14, 6, 4, '#800f2f');
+    pxRect(ctx, ix + 11, fy + 14, 5, 4, '#fde047');
+    pxRect(ctx, ix + 12, fy + 15, 3, 1, '#ffffff');
+
+    if (pulse) {
+      pxRect(ctx, ix + 18, iy + 4, 3, 1, '#ffd166');
+      pxRect(ctx, ix + 19, iy + 3, 1, 3, '#ffffff');
+    } else {
+      pxRect(ctx, ix + 2, iy + 14, 3, 1, '#a3e635');
+      pxRect(ctx, ix + 3, iy + 13, 1, 3, '#ffffff');
+    }
+  } else if (mood === 'roaring') {
+    // Intense brows + sharp white eyes + wide battle-cry mouth
+    pxRect(ctx, ix + 7, fy + 9, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 13, fy + 9, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 7, fy + 10, 3, 2, '#ffffff');
+    pxRect(ctx, ix + 13, fy + 10, 3, 2, '#ffffff');
+    pxRect(ctx, ix + 8, fy + 10, 2, 2, '#140f1d');
+    pxRect(ctx, ix + 14, fy + 10, 2, 2, '#140f1d');
+
+    pxRect(ctx, ix + 9, fy + 14, 6, 5, '#6a040f');
+    pxRect(ctx, ix + 10, fy + 14, 4, 1, '#ffffff');
+    pxRect(ctx, ix + 10, fy + 17, 4, 2, '#ff758f');
+  } else if (mood === 'grin') {
+    // Raised brow + confident eyes + asymmetric smirk with tooth glint
+    pxRect(ctx, ix + 7, fy + 9, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 13, fy + 8, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 7, fy + 10, 3, 2, '#ffffff');
+    pxRect(ctx, ix + 13, fy + 10, 3, 2, '#ffffff');
+    pxRect(ctx, ix + 8, fy + 10, 2, 2, '#140f1d');
+    pxRect(ctx, ix + 14, fy + 10, 2, 2, '#140f1d');
+
+    pxRect(ctx, ix + 9, fy + 15, 5, 1, '#140f1d');
+    pxRect(ctx, ix + 12, fy + 14, 3, 2, '#ffffff');
+    if (pulse) {
+      pxRect(ctx, ix + 17, iy + 4, 3, 1, '#72efdd');
+      pxRect(ctx, ix + 18, iy + 3, 1, 3, '#ffffff');
+    }
+  } else {
+    // Normal focused combat expression
+    pxRect(ctx, ix + 7, fy + 9, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 13, fy + 9, 3, 1, '#140f1d');
+    pxRect(ctx, ix + 7, fy + 10, 3, 3, '#ffffff');
+    pxRect(ctx, ix + 13, fy + 10, 3, 3, '#ffffff');
+    pxRect(ctx, ix + 8, fy + 10, 2, 3, '#140f1d');
+    pxRect(ctx, ix + 14, fy + 10, 2, 3, '#140f1d');
+    pxRect(ctx, ix + 10, fy + 15, 4, 1, '#6f3b1e');
+  }
+
+  if (heroId === 'anand') {
+    const mustY = mood === 'roaring' ? fy + 13 : fy + 14;
+    pxRect(ctx, ix + 8, mustY, 7, 2, '#140f1d');
+  }
+
+  if (mood === 'hurt' && pulse) {
+    pxRect(ctx, x + 2, y + 2, 22, 22, 'rgba(239, 35, 60, 0.22)');
+  }
+}
+
+function drawPerfPill(ctx, gs, bossBarActive, letterbox) {
+  if (gs.showPerfHud === false || letterbox > 0.1) return;
+  const fps = Math.max(0, Math.round(Number(gs.fps) || 0));
+  const backend = gs.renderBackend === 'WGL2' ? 'WGL2' : '2D';
+  const preset = gs.fxPreset || 'FULL';
+  const label = `${fps} FPS | ${backend} | ${preset}`;
+  const pillW = Math.max(88, Math.round(label.length * 4.4) + 12);
+  const pillH = 12;
+  const pillX = W - pillW - 6;
+  const pillY = bossBarActive ? 248 : H - pillH - 4;
+  const accent = backend === 'WGL2' ? '#72efdd' : '#ffd166';
+
+  pxRect(ctx, pillX, pillY, pillW, pillH, 'rgba(12, 8, 24, 0.84)');
+  pxRect(ctx, pillX, pillY, pillW, 1, accent);
+  pxRect(ctx, pillX, pillY + pillH - 1, pillW, 1, '#343a40');
+  pxRect(ctx, pillX, pillY, 2, pillH, accent);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 7px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, pillX + pillW / 2 + 1, pillY + 8);
+  ctx.textAlign = 'left';
+}
+
 export function drawHUD(ctx, gs) {
   const hero = gs.hero;
   if (!hero) return;
-  const time = gs.time;
-
-  // 1. Top-Left: Hero 1UP HP + Shield + Heat / Vehicle Armor!
-  pxRect(ctx, 6, 6, 148, 42, 'rgba(16, 12, 28, 0.88)');
-  pxRect(ctx, 6, 6, 148, 2, '#ffd166');
-
+  const time = gs.time || 0;
+  const lb = Number(gs.letterbox) || 0;
+  const hideTopHud = lb > 0.35;
   const hDef = HEROES.find((h) => h.id === hero.heroId) || HEROES[0];
-  ctx.fillStyle = '#ffd166';
-  ctx.font = 'bold 8px "Noto Sans SC", monospace';
-  const creditTag = gs.revives > 0 ? ` +${gs.revives}UP` : '';
-  ctx.fillText(`1P ${hDef.name.split('·')[0].trim()}${creditTag}`, 11, 16);
 
-  pxRect(ctx, 11, 19, 98, 7, '#140f1d');
-  const hpRatio = Math.max(0, Math.min(1, hero.hp / hero.maxHp));
-  const hpCol = hpRatio > 0.5 ? '#52b788' : hpRatio > 0.25 ? '#ffbe0b' : '#ef233c';
-  pxRect(ctx, 12, 20, Math.round(96 * hpRatio), 5, hpCol);
-  if (hero.shield > 0) {
-    const shRatio = Math.min(1, hero.shield / 35);
-    pxRect(ctx, 12, 20, Math.round(96 * shRatio), 2, '#72efdd');
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 7px monospace';
-  ctx.fillText(`${Math.ceil(hero.hp)}/${hero.maxHp}`, 112, 25);
+  if (!hideTopHud) {
+    const hudSlideY = lb > 0.02 ? -Math.round(lb * 32) : 0;
+    const hudAlpha = lb > 0.02 ? Math.max(0, 1 - lb / 0.35) : 1;
+    ctx.save();
+    if (hudAlpha < 1) ctx.globalAlpha = hudAlpha;
+    if (hudSlideY !== 0) ctx.translate(0, hudSlideY);
 
-  if (hero.vehicle) {
-    const vRatio = Math.max(0, hero.vehicle.hp / hero.vehicle.maxHp);
-    ctx.fillStyle = '#72efdd';
-    ctx.fillText(hero.vehicle.type === 'wok_mech' ? '铁锅机甲' : '花三轮甲', 11, 36);
-    pxRect(ctx, 56, 30, 90, 6, '#140f1d');
-    pxRect(ctx, 57, 31, Math.round(88 * vRatio), 4, '#00f5d4');
-  } else {
-    ctx.fillStyle = hero.overheatTimer > 0 ? '#ffbe0b' : '#f4a261';
-    ctx.fillText(hero.overheatTimer > 0 ? '上火狂暴!!' : '上火值', 11, 36);
-    pxRect(ctx, 56, 30, 90, 6, '#140f1d');
-    const heatCol = hero.overheatTimer > 0 && Math.floor(time * 16) % 2 === 0 ? '#ffffff' : '#fb5607';
-    pxRect(ctx, 57, 31, Math.round(88 * Math.min(1, hero.heat / 100)), 4, heatCol);
-  }
+    // 1. Top-Left: Reactive 26x26 Portrait + 1P HP + Shield + Heat / Vehicle Armor (x=4..168)
+    const mood = getHeroPortraitMood(hero, gs);
+    const moodTheme = PORTRAIT_THEMES[mood] || PORTRAIT_THEMES.normal;
+    pxRect(ctx, 4, 6, 164, 42, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, 4, 6, 164, 2, moodTheme.border);
 
-  if (gs.coopHero && gs.coopHero.hp > 0) {
-    pxRect(ctx, 6, 50, 114, 13, 'rgba(16, 12, 28, 0.85)');
-    ctx.fillStyle = '#72efdd';
-    ctx.font = 'bold 7px monospace';
-    ctx.fillText('2P', 10, 59);
-    pxRect(ctx, 24, 53, 66, 6, '#140f1d');
-    pxRect(ctx, 25, 54, Math.round(64 * (gs.coopHero.hp / gs.coopHero.maxHp)), 4, '#4cc9f0');
-    ctx.fillStyle = '#fff';
-    ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, 93, 59);
-  }
+    drawHeroPortrait(ctx, 8, 14, hero, gs, mood);
 
-  // 2. Top-Center: 6-Slot SNK Durian Arsenal Box!
-  const curV = DURIAN_VARIETIES[hero.durianType] || DURIAN_VARIETIES.kampung;
-  pxRect(ctx, 160, 6, 206, 42, 'rgba(16, 12, 28, 0.88)');
-  pxRect(ctx, 160, 6, 206, 2, '#a3e635');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 8px "Noto Sans SC", monospace';
+    const creditTag = gs.revives > 0 ? ` +${gs.revives}UP` : '';
+    ctx.fillText(`1P ${hDef.name.split('·')[0].trim()}${creditTag}`, 38, 17);
 
-  ctx.fillStyle = curV.spikeColor;
-  ctx.font = 'bold 9px "Noto Sans SC", monospace';
-  const ammoStr = curV.infinite ? 'INF' : hero.ammo[hero.durianType];
-  ctx.fillText(`[${curV.slot}:${curV.badge}] ${curV.name} x${ammoStr}`, 166, 18);
-
-  ctx.fillStyle = '#a3e635';
-  ctx.font = 'bold 8px "Noto Sans SC", monospace';
-  ctx.fillText(`${hDef.subName}[U]:${hero.bioBombs}`, 166, 31);
-
-  ctx.fillStyle = '#ff758f';
-  ctx.fillText(`果肉[L]:${hero.pulpRations}`, 242, 31);
-
-  DURIAN_ORDER.forEach((id, idx) => {
-    const vDef = DURIAN_VARIETIES[id];
-    const active = hero.durianType === id;
-    const hasAmmo = hero.ammo[id] > 0;
-    const sx = 166 + idx * 32;
-    pxRect(ctx, sx, 35, 29, 10, active ? '#ffd166' : hasAmmo ? '#343a40' : '#191624');
-    ctx.fillStyle = active ? '#140f1d' : hasAmmo ? vDef.spikeColor : '#6c757d';
-    ctx.font = 'bold 7px monospace';
-    ctx.fillText(`${idx + 1}:${vDef.badge}`, sx + 4, 43);
-  });
-
-  // 3. Top-Right: Score, RM Ringgit Coins, Pixel Star & Stage Tag!
-  pxRect(ctx, 372, 6, 134, 42, 'rgba(16, 12, 28, 0.88)');
-  pxRect(ctx, 372, 6, 134, 2, '#ffd166');
-  ctx.fillStyle = '#ffd166';
-  ctx.font = 'bold 8px monospace';
-  ctx.fillText(`SCORE ${String(gs.score).padStart(7, '0')}`, 378, 17);
-
-  ctx.fillStyle = '#a3e635';
-  ctx.fillText(`RM ${gs.coins}`, 378, 29);
-  drawPixelStar(ctx, 434, 21);
-  ctx.fillStyle = '#ffd166';
-  ctx.fillText(`${gs.save.stars}`, 445, 29);
-
-  ctx.fillStyle = '#caf0f8';
-  const stageLabel =
-    gs.mode === 'endless'
-      ? `ENDLESS WAVE ${gs.endlessWave}`
-      : gs.mode === 'boss_rush'
-      ? `BOSS RUSH ${gs.stageIndex + 1}/5`
-      : `STAGE ${gs.stageIndex + 1}/5`;
-  ctx.fillText(`${stageLabel} ${gs.muted ? '[MUTE]' : ''}`, 378, 41);
-
-  // 4. Dynamic SNK Combo & Style Rank Meter!
-  if (gs.combo >= 2 && gs.comboTimer > 0) {
-    const rk = getComboRank(gs.combo);
-    pxRect(ctx, 386, 54, 120, 26, 'rgba(20, 12, 34, 0.9)');
-    pxRect(ctx, 386, 54, Math.round(120 * (gs.comboTimer / 3.8)), 2, rk.col);
-    ctx.fillStyle = rk.col;
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(`${gs.combo} HIT [${rk.grade}]`, 392, 67);
+    pxRect(ctx, 38, 20, 84, 7, '#140f1d');
+    const hpRatio = Math.max(0, Math.min(1, hero.hp / Math.max(1, hero.maxHp)));
+    const hpCol = hpRatio > 0.5 ? '#52b788' : hpRatio > 0.25 ? '#ffbe0b' : '#ef233c';
+    pxRect(ctx, 39, 21, Math.round(82 * hpRatio), 5, hpCol);
+    if (hero.shield > 0) {
+      const shRatio = Math.min(1, hero.shield / 35);
+      pxRect(ctx, 39, 21, Math.round(82 * shRatio), 2, '#72efdd');
+    }
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 7px monospace';
-    ctx.fillText(rk.word, 392, 76);
+    ctx.fillText(`${Math.ceil(hero.hp)}/${hero.maxHp}`, 125, 26);
+
+    if (hero.vehicle) {
+      const vRatio = Math.max(0, hero.vehicle.hp / Math.max(1, hero.vehicle.maxHp));
+      ctx.fillStyle = '#72efdd';
+      ctx.fillText(hero.vehicle.type === 'wok_mech' ? '铁锅机甲' : '花三轮甲', 38, 37);
+      pxRect(ctx, 74, 31, 88, 6, '#140f1d');
+      pxRect(ctx, 75, 32, Math.round(86 * vRatio), 4, '#00f5d4');
+    } else {
+      ctx.fillStyle = hero.overheatTimer > 0 ? '#ffbe0b' : '#f4a261';
+      ctx.fillText(hero.overheatTimer > 0 ? '上火狂暴' : '上火值', 38, 37);
+      pxRect(ctx, 74, 31, 88, 6, '#140f1d');
+      const heatCol =
+        hero.overheatTimer > 0 && Math.floor(time * 16) % 2 === 0 ? '#ffffff' : '#fb5607';
+      pxRect(ctx, 75, 32, Math.round(86 * Math.min(1, hero.heat / 100)), 4, heatCol);
+    }
+
+    if (gs.coopHero && gs.coopHero.hp > 0) {
+      pxRect(ctx, 4, 50, 118, 13, 'rgba(16, 12, 28, 0.85)');
+      ctx.fillStyle = '#72efdd';
+      ctx.font = 'bold 7px monospace';
+      ctx.fillText('2P', 8, 59);
+      pxRect(ctx, 22, 53, 66, 6, '#140f1d');
+      pxRect(ctx, 23, 54, Math.round(64 * (gs.coopHero.hp / Math.max(1, gs.coopHero.maxHp))), 4, '#4cc9f0');
+      ctx.fillStyle = '#fff';
+      ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, 92, 59);
+    }
+
+    // 2. Top-Center: 6-Slot SNK Durian Arsenal Box (x=172..374)
+    const curV = DURIAN_VARIETIES[hero.durianType] || DURIAN_VARIETIES.kampung;
+    pxRect(ctx, 172, 6, 202, 42, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, 172, 6, 202, 2, '#a3e635');
+
+    ctx.fillStyle = curV.spikeColor;
+    ctx.font = 'bold 8px "Noto Sans SC", monospace';
+    const curAmmo = hero.ammo?.[hero.durianType] ?? 0;
+    const ammoStr = curV.infinite ? 'INF' : curAmmo;
+    ctx.fillText(`[${curV.slot}:${curV.badge}] ${curV.name} x${ammoStr}`, 178, 17);
+
+    const pulseReady = Math.floor(time * 6) % 2 === 0;
+    const subReady = (hero.bioBombs || 0) > 0;
+    if (subReady) {
+      pxRect(ctx, 178, 22, 3, 6, pulseReady ? '#a3e635' : '#52b788');
+    }
+    ctx.fillStyle = subReady ? (pulseReady ? '#bef264' : '#a3e635') : '#6c757d';
+    ctx.font = 'bold 7px "Noto Sans SC", monospace';
+    ctx.fillText(`${hDef.subName}[U]:${hero.bioBombs || 0}`, 183, 28);
+
+    const pulpReady = (hero.pulpRations || 0) > 0;
+    const lowHpHealHint = pulpReady && hero.hp < hero.maxHp * 0.55;
+    if (pulpReady) {
+      pxRect(ctx, 280, 22, 3, 6, lowHpHealHint && pulseReady ? '#ffd166' : '#ff758f');
+    }
+    ctx.fillStyle = pulpReady
+      ? lowHpHealHint && pulseReady
+        ? '#ffd166'
+        : '#ff758f'
+      : '#6c757d';
+    ctx.fillText(`果肉[L]:${hero.pulpRations || 0}`, 285, 28);
+
+    DURIAN_ORDER.forEach((id, idx) => {
+      const vDef = DURIAN_VARIETIES[id];
+      const active = hero.durianType === id;
+      const ammoCount = vDef.infinite ? 1 : hero.ammo?.[id] || 0;
+      const hasAmmo = ammoCount > 0;
+      const sx = 178 + idx * 32;
+      const sy = 33;
+      const sw = 29;
+      const sh = 12;
+
+      if (active) {
+        pxRect(ctx, sx - 1, sy - 1, sw + 2, sh + 2, '#ffd166');
+        pxRect(ctx, sx, sy, sw, sh - 3, '#ffd166');
+      } else {
+        pxRect(ctx, sx, sy, sw, sh, hasAmmo ? '#343a40' : '#191624');
+      }
+
+      ctx.fillStyle = active ? '#140f1d' : hasAmmo ? vDef.spikeColor : '#6c757d';
+      ctx.font = 'bold 7px monospace';
+      ctx.fillText(`${idx + 1}:${vDef.badge}`, sx + 4, sy + 7);
+
+      // Mini ammo-fill micro-bar
+      pxRect(ctx, sx + 2, sy + 9, sw - 4, 2, '#100c1c');
+      if (hasAmmo) {
+        const capRef = vDef.infinite ? 1 : id === 'musang' || id === 'bio' || id === 'redprawn' ? 15 : 10;
+        const fillRatio = vDef.infinite ? 1 : Math.min(1, ammoCount / capRef);
+        const fillW = Math.max(2, Math.round((sw - 4) * fillRatio));
+        pxRect(ctx, sx + 2, sy + 9, fillW, 2, active ? '#a3e635' : vDef.spikeColor);
+      }
+    });
+
+    // 3. Top-Right: Score, RM Ringgit Coins, Pixel Star & Stage Tag (x=378..508)
+    pxRect(ctx, 378, 6, 130, 42, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, 378, 6, 130, 2, '#ffd166');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText(`SCORE ${String(gs.score).padStart(7, '0')}`, 384, 17);
+
+    ctx.fillStyle = '#a3e635';
+    ctx.fillText(`RM ${gs.coins}`, 384, 29);
+    drawPixelStar(ctx, 444, 21);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(`${gs.save?.stars ?? 0}`, 455, 29);
+
+    ctx.fillStyle = '#caf0f8';
+    const stageLabel =
+      gs.mode === 'endless'
+        ? `ENDLESS WAVE ${gs.endlessWave}`
+        : gs.mode === 'boss_rush'
+        ? `BOSS RUSH ${gs.stageIndex + 1}/5`
+        : `STAGE ${gs.stageIndex + 1}/5`;
+    ctx.fillText(`${stageLabel}${gs.muted ? ' [MUTE]' : ''}`, 384, 41);
+
+    ctx.restore();
+  }
+
+  // 4. Dynamic SNK Combo & Style Rank Meter (with pop bounce, rank frame & segmented glowing timer)
+  if (gs.combo >= 2 && gs.comboTimer > 0) {
+    const rk = getComboRank(gs.combo);
+    const pop = Math.max(0, Math.min(1, Number(gs.comboPop) || 0));
+    const popScale = 1 + pop * 0.14;
+    const boxX = 384;
+    const boxY = 54;
+    const boxW = 124;
+    const boxH = 29;
+    const cx = boxX + boxW * 0.5;
+    const cy = boxY + boxH * 0.5;
+
+    ctx.save();
+    ctx.translate(cx, cy - Math.round(pop * 2));
+    ctx.scale(popScale, popScale);
+    ctx.translate(-cx, -cy);
+
+    pxRect(ctx, boxX, boxY, boxW, boxH, 'rgba(20, 12, 34, 0.92)');
+    pxRect(ctx, boxX, boxY, boxW, 1, rk.col);
+    pxRect(ctx, boxX, boxY + boxH - 1, boxW, 1, rk.col);
+    pxRect(ctx, boxX, boxY, 3, boxH, rk.col);
+    pxRect(ctx, boxX + boxW - 1, boxY, 1, boxH, rk.col);
+
+    // Grade pill badge on right
+    const badgeW = rk.grade.length >= 3 ? 28 : rk.grade.length === 2 ? 22 : 16;
+    const badgeX = boxX + boxW - badgeW - 4;
+    pxRect(ctx, badgeX, boxY + 4, badgeW, 14, rk.col);
+    ctx.fillStyle = '#140f1d';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(rk.grade, badgeX + badgeW / 2, boxY + 14);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = pop > 0.35 ? '#ffffff' : rk.col;
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`${gs.combo} HIT`, boxX + 7, boxY + 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText(rk.word, boxX + 7, boxY + 22);
+
+    // Segmented glowing timer bar
+    const segCount = 8;
+    const ratio = Math.max(0, Math.min(1, gs.comboTimer / 3.8));
+    const litSegs = Math.ceil(ratio * segCount);
+    const lowTimer = gs.comboTimer < 1.0 && Math.floor(time * 16) % 2 === 0;
+    for (let s = 0; s < segCount; s++) {
+      const segX = boxX + 6 + s * 14;
+      const segY = boxY + 24;
+      pxRect(ctx, segX, segY, 12, 3, '#100c1c');
+      if (s < litSegs) {
+        const isHead = s === litSegs - 1;
+        const segCol = lowTimer ? '#ef233c' : isHead ? '#ffffff' : rk.col;
+        pxRect(ctx, segX, segY, 12, 3, segCol);
+      }
+    }
+
+    ctx.restore();
   }
 
   // 5. Colossal Boss HP Bar!
-  if (
+  const bossBarActive = Boolean(
     gs.bossRef &&
-    gs.bossRef.hp > 0 &&
-    gs.state === 'playing' &&
-    !(gs.bossIntro && gs.bossIntro.timer > 0)
-  ) {
+      gs.bossRef.hp > 0 &&
+      gs.state === 'playing' &&
+      !(gs.bossIntro && gs.bossIntro.timer > 0)
+  );
+  if (bossBarActive) {
     pxRect(ctx, 76, 265, 360, 16, 'rgba(16, 0, 43, 0.92)');
-    const bRatio = Math.max(0, gs.bossRef.hp / gs.bossRef.maxHp);
+    const bRatio = Math.max(0, gs.bossRef.hp / Math.max(1, gs.bossRef.maxHp));
     const barCol = bRatio < 0.35 ? '#ffbe0b' : '#f72585';
     pxRect(ctx, 78, 267, Math.round(356 * bRatio), 12, barCol);
     ctx.fillStyle = '#ffffff';
@@ -207,10 +565,13 @@ export function drawHUD(ctx, gs) {
   drawLetterboxBars(ctx, gs);
   drawBossIntroBanner(ctx, gs);
 
-  // 8. Live Achievement Unlock / FX Preset Toast
+  // 8. Live Achievement Unlock / FX Preset / Perf HUD Toast
   if (gs.state === 'playing') {
     drawToast(ctx, gs);
   }
+
+  // 9. [F3] Optional Performance & FX Telemetry Pill
+  drawPerfPill(ctx, gs, bossBarActive, lb);
 
   if (gs.attractMode) {
     drawAttractOverlay(ctx, gs);
@@ -420,9 +781,9 @@ function drawBossIntroBanner(ctx, gs) {
 
 function drawToast(ctx, gs) {
   if (!(gs.toastTimer > 0 && gs.toastText)) return;
-  if (gs.toastText.startsWith('FX:')) {
-    pxRect(ctx, W / 2 - 58, 240, 116, 18, 'rgba(16, 12, 28, 0.94)');
-    pxRect(ctx, W / 2 - 58, 240, 116, 2, '#72efdd');
+  if (gs.toastText.startsWith('FX:') || gs.toastText.startsWith('PERF HUD:')) {
+    pxRect(ctx, W / 2 - 64, 240, 128, 18, 'rgba(16, 12, 28, 0.94)');
+    pxRect(ctx, W / 2 - 64, 240, 128, 2, '#72efdd');
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'center';

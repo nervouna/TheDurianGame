@@ -19,20 +19,32 @@ import { drawPerkEffects } from '../sim/perks.js';
 import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
 import { drawHUD, drawOverlay, drawAttractOverlay } from '../ui.js';
 import { sfx } from '../audio.js';
+import { telemetry } from '../core/loop.js';
+import { normalizeFxPreset } from './webgl_pipeline.js';
 
-function buildUIState() {
+function buildUIState(renderInfo = null) {
+  const rawBackend = renderInfo?.backend ?? G.renderBackend ?? 'canvas2d';
+  const renderBackend =
+    rawBackend === 'webgl2' || rawBackend === 'WGL2' ? 'WGL2' : '2D';
+  const fxPreset = normalizeFxPreset(renderInfo?.preset ?? G.fxPreset, 'FULL');
+  const fps = Math.max(0, Math.round(Number(telemetry?.fps) || 0));
+
   return {
     state: G.state,
     mode: G.mode,
     attractMode: Boolean(G.attractMode),
     time: G.time,
     hero: G.hero,
+    flail: G.flail,
     coopHero: G.coopHero,
+    pows: G.pows,
+    rescueTimer: G.rescueTimer || 0,
     score: G.score,
     coins: G.coins,
     revives: G.revives,
     combo: G.combo,
     comboTimer: G.comboTimer,
+    comboPop: G.comboPop || 0,
     maxStageCombo: G.maxStageCombo,
     bestRunCombo: G.bestRunCombo,
     stageIndex: G.stageIndex,
@@ -62,6 +74,10 @@ function buildUIState() {
     toastText: G.toastText,
     toastTimer: G.toastTimer,
     muted: sfx.muted,
+    showPerfHud: G.showPerfHud !== false,
+    fps,
+    renderBackend,
+    fxPreset,
     save: G.save
   };
 }
@@ -512,14 +528,15 @@ export function renderScene(
 export function renderUI(
   ctx,
   canvasWidth = ctx?.canvas?.width || W * 2,
-  canvasHeight = ctx?.canvas?.height || H * 2
+  canvasHeight = ctx?.canvas?.height || H * 2,
+  renderInfo = null
 ) {
   if (!ctx) return;
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.scale(canvasWidth / W, canvasHeight / H);
 
-  const gs = buildUIState();
+  const gs = buildUIState(renderInfo);
   if (G.state === 'playing' || G.state === 'paused') {
     drawHUD(ctx, gs);
   }

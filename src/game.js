@@ -47,7 +47,8 @@ const loopCallbacks = {
       if (pipeline.uiCtx !== pipeline.sceneCtx && typeof pipeline.uiCtx.clearRect === 'function') {
         pipeline.uiCtx.clearRect(0, 0, uiW || 1024, uiH || 576);
       }
-      renderUI(pipeline.uiCtx, uiW, uiH);
+      const renderInfo = typeof pipeline.getInfo === 'function' ? pipeline.getInfo() : null;
+      renderUI(pipeline.uiCtx, uiW, uiH, renderInfo);
     }
     const lights = collectFrameLights(G);
     const atmosphere = getBiomeAtmosphere(G.currentBiome, G.time);

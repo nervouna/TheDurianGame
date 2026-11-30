@@ -340,9 +340,14 @@ export function updateSinglePlayer(p, f, dt) {
 
 export function updatePlaying(dt, rawDt = dt) {
   if (G.bannerTimer > 0) G.bannerTimer -= rawDt;
+  if (G.rescueTimer > 0) G.rescueTimer = Math.max(0, G.rescueTimer - rawDt);
+  if (G.comboPop > 0) G.comboPop = Math.max(0, G.comboPop - rawDt * 4.5);
   if (G.comboTimer > 0) {
     G.comboTimer -= dt;
-    if (G.comboTimer <= 0) G.combo = 0;
+    if (G.comboTimer <= 0) {
+      G.combo = 0;
+      G.comboPop = 0;
+    }
   }
 
   updateBossIntro(rawDt);

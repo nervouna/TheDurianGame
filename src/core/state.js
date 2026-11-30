@@ -55,6 +55,8 @@ export const G = {
   currentBiome: 'georgetown',
   seed: null,
   fxPreset: 'FULL',
+  renderBackend: 'canvas2d',
+  showPerfHud: true,
   attractMode: false,
   titleIdleTimer: 0,
 
@@ -75,6 +77,8 @@ export const G = {
   revives: 0,
   combo: 0,
   comboTimer: 0,
+  comboPop: 0,
+  rescueTimer: 0,
   maxStageCombo: 0,
   bestRunCombo: 0,
   stagePowsRescued: 0,
@@ -145,11 +149,14 @@ export function resetRunClock() {
   G.cameraFocusX = W * 0.5;
   G.cameraFocusY = H * 0.5;
   G.letterbox = 0;
+  G.comboPop = 0;
+  G.rescueTimer = 0;
   G.bannerTimer = 0;
   G.toastTimer = 0;
 }
 
 export function clearStageArrays() {
+  G.rescueTimer = 0;
   G.platforms = [];
   G.vehicles = [];
   G.enemies = [];
@@ -213,6 +220,7 @@ export function addPopup(x, y, text, color = '#ffd166', scale = 1) {
 export function addCombo(hits = 1) {
   G.combo += hits;
   G.comboTimer = 3.8;
+  G.comboPop = 1.0;
   if (G.combo > G.maxStageCombo) G.maxStageCombo = G.combo;
   if (G.combo > G.bestRunCombo) G.bestRunCombo = G.combo;
   if (G.combo >= 30) triggerAchievement('combo_30');
