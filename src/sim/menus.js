@@ -110,6 +110,17 @@ export function loadCampaignMission(idx) {
   G.bannerText = `${built.meta.code}: ${built.meta.name}`;
   G.bannerTimer = 3.2;
   G.state = 'playing';
+  G.m1Cues =
+    G.mode === 'campaign' && idx === 0
+      ? {
+          movedRight: false,
+          moveAlpha: 1,
+          swung: false,
+          swingAlpha: 1,
+          mounted: false,
+          mountAlpha: 1
+        }
+      : null;
   sfx.bgm.play(built.meta.bgm);
   sfx.announce(`MISSION ${idx + 1}, START!`, 0.78, 1.12);
 }

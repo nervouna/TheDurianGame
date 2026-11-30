@@ -187,6 +187,120 @@ function drawBossTelegraph(ctx, e, time) {
   }
 }
 
+function drawParryFlashes(ctx) {
+  if (!Array.isArray(G.parryFlashes) || G.parryFlashes.length === 0) return;
+  for (const pf of G.parryFlashes) {
+    const maxL = Math.max(0.01, pf.maxLife || 0.22);
+    const t = Math.max(0, Math.min(1, 1 - pf.life / maxL));
+    const alpha = Math.max(0, Math.min(1, pf.life / maxL));
+    const r = Math.round(6 + t * (pf.radius || 26));
+
+    ctx.save();
+    ctx.translate(Math.round(pf.x), Math.round(pf.y));
+    ctx.globalAlpha = alpha;
+
+    ctx.strokeStyle = t < 0.25 ? '#ffffff' : '#ffd166';
+    ctx.lineWidth = t < 0.35 ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (t < 0.45) {
+      const coreR = Math.max(2, Math.round(7 * (1 - t / 0.45)));
+      pxRect(ctx, -coreR, -1, coreR * 2, 2, '#ffffff');
+      pxRect(ctx, -1, -coreR, 2, coreR * 2, '#ffffff');
+    }
+
+    ctx.rotate(pf.dirAngle || 0);
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 4, -0.58, 0.58);
+    ctx.stroke();
+
+    const tipLen = Math.round(12 + t * 18);
+    pxRect(ctx, 4, -2, tipLen, 4, '#ffd166');
+    pxRect(ctx, 6, -1, Math.max(4, tipLen - 3), 2, '#ffffff');
+    ctx.restore();
+  }
+}
+
+function drawKeycap(ctx, x, y, label, accent = '#ffd166') {
+  const w = Math.max(13, label.length * 6 + 7);
+  const h = 13;
+  const rx = Math.round(x - w * 0.5);
+  const ry = Math.round(y - h * 0.5);
+  pxRect(ctx, rx - 1, ry - 1, w + 2, h + 3, '#140f1d');
+  pxRect(ctx, rx, ry, w, h, '#1b1630');
+  pxRect(ctx, rx, ry + h - 2, w, 2, '#0b0814');
+  pxRect(ctx, rx, ry, w, 1, accent);
+  pxRect(ctx, rx, ry, 1, h, accent);
+  pxRect(ctx, rx + w - 1, ry, 1, h, accent);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 8px monospace';
+  ctx.fillText(label, rx + 4, ry + 9);
+}
+
+function drawMission1Cues(ctx) {
+  if (G.state !== 'playing' || G.mode !== 'campaign' || G.stageIndex !== 0 || !G.m1Cues) return;
+  const cues = G.m1Cues;
+  const bob = Math.round(Math.sin(G.time * 5.2) * 2.5);
+
+  if (cues.moveAlpha > 0.01) {
+    const mx = 128;
+    const my = GROUND_Y - 76 + bob;
+    const arrowShift = Math.round(Math.sin(G.time * 7) * 2);
+    ctx.save();
+    ctx.globalAlpha = cues.moveAlpha;
+    drawKeycap(ctx, mx - 16, my, 'A', '#ffd166');
+    drawKeycap(ctx, mx, my, 'D', '#ffd166');
+    const ax = mx + 12 + arrowShift;
+    pxRect(ctx, ax - 1, my - 2, 8, 4, '#140f1d');
+    pxRect(ctx, ax, my - 1, 6, 2, '#a3e635');
+    pxRect(ctx, ax + 5, my - 3, 2, 6, '#ffd166');
+    pxRect(ctx, ax + 7, my - 2, 2, 4, '#ffffff');
+    pxRect(ctx, ax + 9, my - 1, 1, 2, '#ffffff');
+    ctx.restore();
+  }
+
+  if (cues.swingAlpha > 0.01) {
+    const firstEnemy = G.enemies.find((e) => e.hp > 0 && e.x >= 140 && e.x <= 460);
+    const jx = firstEnemy ? Math.max(210, Math.min(340, firstEnemy.x - 42)) : 235;
+    const jy = GROUND_Y - 76 + bob;
+    ctx.save();
+    ctx.globalAlpha = cues.swingAlpha;
+    drawKeycap(ctx, jx - 8, jy, 'J', '#a3e635');
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(Math.round(jx + 4), Math.round(jy + 3), 10, -1.35, 0.35);
+    ctx.stroke();
+    pxRect(ctx, jx + 11, jy + 1, 5, 5, '#140f1d');
+    pxRect(ctx, jx + 12, jy + 2, 3, 3, '#a3e635');
+    pxRect(ctx, jx + 13, jy + 3, 1, 1, '#ffffff');
+    ctx.restore();
+  }
+
+  if (cues.mountAlpha > 0.01) {
+    const slug =
+      G.vehicles.find((v) => !v.rider && !v.ejecting && v.hp > 0 && v.type === 'trishaw_slug') ||
+      G.vehicles.find((v) => !v.rider && !v.ejecting && v.hp > 0);
+    if (slug) {
+      const pulse = Math.round(Math.sin(G.time * 8) * 3);
+      const fx = Math.round(slug.x);
+      const fy = Math.round(slug.y - 72 + pulse);
+      ctx.save();
+      ctx.globalAlpha = cues.mountAlpha;
+      drawKeycap(ctx, fx, fy, 'F', '#72efdd');
+      pxRect(ctx, fx - 5, fy + 10, 10, 3, '#140f1d');
+      pxRect(ctx, fx - 4, fy + 10, 8, 2, '#72efdd');
+      pxRect(ctx, fx - 3, fy + 12, 6, 2, '#ffffff');
+      pxRect(ctx, fx - 1, fy + 14, 2, 2, '#ffd166');
+      ctx.restore();
+    }
+  }
+}
+
 function drawWorldEntities(ctx, art) {
   ctx.save();
   ctx.translate(-Math.round(G.camX), 0);
@@ -336,6 +450,9 @@ function drawWorldEntities(ctx, art) {
   for (const pt of G.particles) {
     pxRect(ctx, pt.x, pt.y, pt.size, pt.size, pt.color);
   }
+
+  drawParryFlashes(ctx);
+  drawMission1Cues(ctx);
 
   for (const pp of G.popups) {
     ctx.globalAlpha = Math.min(1, pp.life * 2);

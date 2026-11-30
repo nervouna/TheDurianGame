@@ -5,6 +5,8 @@ import { HEROES, DIFFICULTIES, writeSaveData } from '../progression.js';
 import { sfx } from '../audio.js';
 import {
   spawnParticles,
+  spawnDirectionalSparks,
+  spawnParryFlash,
   spawnSNKExplosion,
   spawnDebris,
   spawnPickup,
@@ -241,13 +243,33 @@ export function damageEnemy(e, dmg, knockDir = 1, isBlast = false, hitCtx = null
   addCombo(1);
 
   if (!isBossType(e.type)) {
-    const kb = e.type === 'crab_mech' || e.type === 'shield_brute' ? 42 : 140;
-    e.vx = knockDir * kb;
-    if (e.type === 'mars_grunt') {
-      e.vy = -88;
-      e.stunTimer = 0.22;
+    const applyImpact = (!isBlast || dmg >= 22) && knockDir !== 0;
+    if (applyImpact) {
+      const heavyOrCrit = Boolean(hitCtx?.isHeavy || hitCtx?.isCrit || (isBlast && dmg >= 40));
+      const dir = knockDir >= 0 ? 1 : -1;
+      const isHeavyBody = e.type === 'crab_mech' || e.type === 'shield_brute';
+      const kbScale = isHeavyBody ? 0.42 : 1.0;
+      const isGroundEnemy =
+        e.type === 'mars_grunt' ||
+        e.type === 'shield_brute' ||
+        e.type === 'mortar_bug' ||
+        e.type === 'crab_mech';
+
+      e.hitStun = Math.max(e.hitStun || 0, heavyOrCrit ? 0.28 : 0.16);
+      e.knockDir = dir;
+      e.knockVx = dir * (heavyOrCrit ? 195 : 145) * kbScale;
+      e.vx = e.knockVx;
+      e.knockVy = isGroundEnemy
+        ? (heavyOrCrit ? -138 : -96) * (isHeavyBody ? 0.55 : 1.0)
+        : heavyOrCrit
+        ? -68
+        : -42;
+      e.vy = e.knockVy;
     }
   } else {
+    e.hitStun = 0;
+    e.knockVx = 0;
+    e.knockVy = 0;
     checkBossPhaseTransition(e);
   }
 
@@ -497,6 +519,17 @@ export function throwHeroSubWeapon(p) {
   });
 }
 
+function triggerParryEffects(x, y, dirAngle) {
+  G.hitstop = Math.max(G.hitstop, 0.065);
+  sfx.deflect();
+  addChromaPulse(0.45);
+  addShake(4.5, 0.14);
+  spawnParryFlash(x, y, dirAngle);
+  spawnShockwave(x, y, 60, 0.25, '#ffd166', 0.5);
+  spawnDirectionalSparks(x, y, dirAngle, 14, ['#ffffff', '#fef08a', '#ffd166', '#ffbe0b']);
+  applyCableImpulse(x, y, 120, 110);
+}
+
 export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
   const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
   const hitR = f.radius * (p.overheatTimer > 0 ? 1.4 : 1.1) + 7;
@@ -523,17 +556,13 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
       b.vy = Math.sin(a) * 340;
       b.explosive = p.heroId === 'mei_ling';
       b.color = p.heroId === 'mei_ling' ? '#ff9f1c' : '#ffd166';
-      sfx.deflect();
-      addChromaPulse(0.45);
-      spawnShockwave(b.x, b.y, 56, 0.24, '#ffd166', 0.45);
-      applyCableImpulse(b.x, b.y, 120, 110);
+      triggerParryEffects(b.x, b.y, a);
       G.score += 60;
       addCombo(1);
       G.save.totalDeflects = (G.save.totalDeflects || 0) + 1;
       if (G.save.totalDeflects >= 15) triggerAchievement('deflect_ace');
 
       addPopup(b.x, b.y - 8, p.heroId === 'mei_ling' ? '锅气爆反!!' : '弹反! DEFLECT!', '#ffd166');
-      spawnParticles(b.x, b.y, 8, ['#ffd166', '#ffffff'], 40, 120, 0, 2);
 
       if (hasPerk('triple_deflect')) {
         for (const sp of [-0.24, 0.24]) {
@@ -578,9 +607,7 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
         e.batted = true;
         e.vx = knockDir * 360;
         e.vy = -45;
-        sfx.deflect();
-        addChromaPulse(0.45);
-        spawnShockwave(e.x, e.y - 12, 60, 0.25, '#ffd166', 0.5);
+        triggerParryEffects(e.x, e.y - 12, Math.atan2(e.vy, e.vx));
         addPopup(e.x, e.y - 20, 'HOME RUN!! 拍飞自爆水母!', '#ffd166');
         continue;
       }
@@ -611,7 +638,9 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
         hitX: f.x,
         hitY: f.y,
         hitRadius: hitR + 6,
-        isBlast: false
+        isBlast: false,
+        isHeavy: heavyMult > 1.2,
+        isCrit
       });
       spawnParticles(f.x, f.y, 10, [variety.pulpColor, variety.spikeColor, '#ffffff'], 40, 155, 280, 3);
 

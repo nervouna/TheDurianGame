@@ -63,6 +63,10 @@ export function spawnEnemy(def) {
     freezeTimer: 0,
     hitFlash: 0,
     stunTimer: 0,
+    hitStun: 0,
+    knockVx: 0,
+    knockVy: 0,
+    knockDir: 0,
     seed: rng() * 10,
     phase: 0,
     emperorMutatedAnnounced: false,
@@ -196,6 +200,11 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
     else if (Math.abs(dx) < 110) e.vx = -Math.sign(dx) * 28 * slowMult;
     else e.vx = 0;
     e.x += e.vx * dt;
+    if (e.y < GROUND_Y || e.vy < 0) {
+      e.vy += GRAVITY * dt;
+      e.y = Math.min(GROUND_Y, e.y + e.vy * dt);
+      if (e.y >= GROUND_Y) e.vy = 0;
+    }
     e.shootTimer -= dt * slowMult;
     if (e.shootTimer <= 0 && Math.abs(dx) < 360) {
       e.shootTimer = 2.6;
@@ -275,6 +284,11 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
     if (Math.abs(dx) > 96) e.vx = Math.sign(dx) * 34 * slowMult;
     else e.vx = 0;
     e.x += e.vx * dt;
+    if (e.y < GROUND_Y || e.vy < 0) {
+      e.vy += GRAVITY * dt;
+      e.y = Math.min(GROUND_Y, e.y + e.vy * dt);
+      if (e.y >= GROUND_Y) e.vy = 0;
+    }
     e.shootTimer -= dt * slowMult;
     if (e.shootTimer <= 0 && Math.abs(dx) < 320) {
       e.shootTimer = 2.1;
@@ -294,6 +308,36 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
     }
   }
   return true;
+}
+
+function isGroundEnemyType(type) {
+  return type === 'mars_grunt' || type === 'shield_brute' || type === 'mortar_bug' || type === 'crab_mech';
+}
+
+function stepEnemyHitStun(e, dt) {
+  e.hitStun = Math.max(0, e.hitStun - dt);
+  if (isGroundEnemyType(e.type)) {
+    e.knockVx *= Math.exp(-5.5 * dt);
+    e.knockVy += GRAVITY * dt;
+    e.x += e.knockVx * dt;
+    e.y += e.knockVy * dt;
+    if (e.y >= GROUND_Y) {
+      e.y = GROUND_Y;
+      e.knockVy = 0;
+      e.knockVx *= Math.exp(-8.0 * dt);
+    }
+  } else {
+    const airDamp = Math.exp(-6.5 * dt);
+    e.knockVx *= airDamp;
+    e.knockVy *= airDamp;
+    e.x += e.knockVx * dt;
+    e.y = Math.min(GROUND_Y - 14, Math.max(28, e.y + e.knockVy * dt));
+  }
+  const minX = Math.max(16, G.camX - 24);
+  const maxX = Math.max(minX, G.levelLength - 16);
+  e.x = Math.max(minX, Math.min(maxX, e.x));
+  e.vx = e.knockVx;
+  e.vy = e.knockVy;
 }
 
 export function updateEnemies(dt) {
@@ -366,6 +410,12 @@ export function updateEnemies(dt) {
 
     const slowMult = e.poisonTimer > 0 ? 0.35 : 1.0;
     const dx = G.hero.x - e.x;
+
+    if (e.hitStun > 0 && !isBossType(e.type)) {
+      stepEnemyHitStun(e, dt);
+      continue;
+    }
+
     e.facing = dx >= 0 ? 1 : -1;
 
     if (isBossType(e.type)) {

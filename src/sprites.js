@@ -1830,6 +1830,34 @@ function drawBossParts(ctx, e, time) {
   }
 }
 
+function getEnemyStunVisual(e, time) {
+  const stunned = (e.hitStun || 0) > 0 && !e.type.startsWith('boss');
+  const recoilDir = e.knockDir || (e.vx !== 0 ? Math.sign(e.vx) : -(e.facing || -1));
+  const stunRatio = stunned ? Math.min(1, e.hitStun / 0.22) : 0;
+  const recoilTilt = stunned ? recoilDir * 0.24 * (0.45 + 0.55 * stunRatio) : 0;
+  const stunJitterX = stunned ? Math.round(Math.sin(time * 75 + (e.seed || 0)) * 1.5) : 0;
+  return { stunned, recoilDir, recoilTilt, stunJitterX };
+}
+
+function drawHitStunStars(ctx, e, time, recoilDir) {
+  const headY = -(e.h || 28) - 7;
+  for (let i = 0; i < 3; i++) {
+    const a = time * 11 + (i * Math.PI * 2) / 3;
+    const sx = Math.round(Math.cos(a) * 11);
+    const sy = Math.round(headY + Math.sin(a) * 3);
+    const col = i % 2 === 0 ? '#ffd166' : '#ffffff';
+    pxRect(ctx, sx - 2, sy - 1, 5, 3, '#140f1d');
+    pxRect(ctx, sx - 1, sy - 2, 3, 5, '#140f1d');
+    pxRect(ctx, sx - 1, sy, 3, 1, col);
+    pxRect(ctx, sx, sy - 1, 1, 3, col);
+  }
+  const dropOff = Math.round((time * 42) % 8);
+  const dx = recoilDir * (8 + dropOff);
+  pxRect(ctx, dx - 1, headY + 6, 3, 4, '#140f1d');
+  pxRect(ctx, dx, headY + 7, 2, 2, '#ffbe0b');
+  pxRect(ctx, -recoilDir * (7 + (dropOff >> 1)), headY + 10, 2, 2, '#ffffff');
+}
+
 export function drawEnemy(ctx, e, time) {
   const hdMap = {
     mars_grunt: 'enemy_mars_grunt',
@@ -1850,10 +1878,11 @@ export function drawEnemy(ctx, e, time) {
 
   const rattleX = e.dying ? Math.round(Math.sin(time * 95) * 3) : 0;
   const rattleY = e.dying ? Math.round(Math.cos(time * 82) * 2) : 0;
+  const { stunned, recoilDir, recoilTilt, stunJitterX } = getEnemyStunVisual(e, time);
 
   if (hdEntry && hdEntry.normal) {
     ctx.save();
-    ctx.translate(Math.round(e.x) + rattleX, Math.round(e.y) + rattleY);
+    ctx.translate(Math.round(e.x) + rattleX + stunJitterX, Math.round(e.y) + rattleY);
 
     const poisoned = e.poisonTimer > 0;
     const frozen = e.freezeTimer > 0;
@@ -1893,6 +1922,9 @@ export function drawEnemy(ctx, e, time) {
       : Math.abs(Math.sin(time * 12 + (e.seed || 0))) * 1.8;
 
     ctx.save();
+    if (recoilTilt !== 0) {
+      ctx.rotate(recoilTilt);
+    }
     // All generated enemy/boss sprites face LEFT natively; flip when facing RIGHT (+1)!
     const faceFlip = e.type === 'ufo' || e.type === 'kamikaze_jelly' ? 1 : (e.facing || -1) < 0 ? 1 : -1;
     ctx.scale(faceFlip, 1);
@@ -1937,6 +1969,16 @@ export function drawEnemy(ctx, e, time) {
       ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
     }
 
+    if (stunned) {
+      if (!flash) {
+        const tintW = Math.min(48, (e.w || 24) + 2);
+        const tintH = Math.min(44, (e.h || 28) + 2);
+        ctx.fillStyle = 'rgba(255, 190, 11, 0.24)';
+        ctx.fillRect(-tintW * 0.5, -tintH, tintW, tintH);
+      }
+      drawHitStunStars(ctx, e, time, recoilDir);
+    }
+
     drawBossParts(ctx, e, time);
     ctx.restore();
     return;
@@ -1944,7 +1986,11 @@ export function drawEnemy(ctx, e, time) {
 
   const art = getArtCache();
   ctx.save();
-  ctx.translate(Math.round(e.x) + rattleX, Math.round(e.y) + rattleY);
+  ctx.translate(Math.round(e.x) + rattleX + stunJitterX, Math.round(e.y) + rattleY);
+  if (recoilTilt !== 0) {
+    ctx.save();
+    ctx.rotate(recoilTilt);
+  }
 
   const poisoned = e.poisonTimer > 0;
   const frozen = e.freezeTimer > 0;
@@ -2158,6 +2204,19 @@ export function drawEnemy(ctx, e, time) {
     ctx.fillRect(-iw / 2, -ih, iw, ih);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
     ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
+  }
+
+  if (recoilTilt !== 0) {
+    ctx.restore();
+  }
+  if (stunned) {
+    if (!flash) {
+      const tintW = Math.min(48, (e.w || 24) + 2);
+      const tintH = Math.min(44, (e.h || 28) + 2);
+      ctx.fillStyle = 'rgba(255, 190, 11, 0.24)';
+      ctx.fillRect(-tintW * 0.5, -tintH, tintW, tintH);
+    }
+    drawHitStunStars(ctx, e, time, recoilDir);
   }
 
   drawBossParts(ctx, e, time);

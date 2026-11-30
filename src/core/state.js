@@ -111,6 +111,7 @@ export const G = {
   debrisList: [],
   popups: [],
   shockwaves: [],
+  parryFlashes: [],
   props: [],
   ruins: [],
   cables: [],
@@ -119,6 +120,7 @@ export const G = {
   bossRef: null,
   bossIntro: null,
   bossFinisher: null,
+  m1Cues: null,
   endlessSpawnDone: false,
 
   save: loadSaveData()
@@ -158,6 +160,7 @@ export function clearStageArrays() {
   G.debrisList = [];
   G.popups = [];
   G.shockwaves = [];
+  G.parryFlashes = [];
   G.props = [];
   G.ruins = [];
   G.cables = [];
@@ -166,6 +169,7 @@ export function clearStageArrays() {
   G.bossRef = null;
   G.bossIntro = null;
   G.bossFinisher = null;
+  G.m1Cues = null;
 }
 
 export function hasPerk(id) {
