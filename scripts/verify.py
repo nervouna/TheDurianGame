@@ -51,6 +51,9 @@ REQUIRED_FILES = [
     "src/assets.js",
     "src/bgm.js",
     "src/audio.js",
+    "src/audio/dsp_synth.js",
+    "src/audio/adaptive_bgm.js",
+    "src/audio/foley.js",
     "src/pixel_engine.js",
     "src/art_penang.js",
     "src/sprites.js",
@@ -77,6 +80,7 @@ IMPORT_RE = re.compile(
     r"(?:^|;)\s*import\s+(?:(?P<clause>[^;'\"]*?)\s+from\s+)?['\"](?P<spec>[^'\"]+)['\"]",
     re.MULTILINE,
 )
+FORBIDDEN_SPEECH_RE = re.compile(r"speechSynthesis|SpeechSynthesisUtterance")
 
 
 def strip_query(ref: str) -> str:
@@ -234,7 +238,13 @@ def main() -> int:
 
     for jf in js_files:
         resolved_jf = jf.resolve()
-        text = strip_js_comments(jf.read_text(encoding="utf-8"))
+        raw_text = jf.read_text(encoding="utf-8")
+        for match in FORBIDDEN_SPEECH_RE.finditer(raw_text):
+            line_no = raw_text.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{format_rel(jf)}:{line_no}: forbidden '{match.group(0)}' reference"
+            )
+        text = strip_js_comments(raw_text)
         stripped_texts[resolved_jf] = text
 
         exported = set(DECL_EXPORT_RE.findall(text))

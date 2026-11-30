@@ -21,6 +21,13 @@ const VALID_FILTER_TYPES = new Set([
   'allpass'
 ]);
 
+const VALID_OSC_TYPES = new Set([
+  'sine',
+  'triangle',
+  'sawtooth',
+  'square'
+]);
+
 export function clampAudioParam(value, min, max, fallback = min) {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
@@ -1496,6 +1503,413 @@ export class DSPSynth {
     filter.connect(out);
 
     voice.nodes.push(filter);
+    return this._finalizeVoice(voice);
+  }
+
+  _applyToneShapeStage(voice, sourceNode, t0, safeDur, options = {}) {
+    let stage = sourceNode;
+    const drive = clampAudioParam(options.drive, 0, 4, 0);
+    const bitCrush = Boolean(options.bitCrush);
+
+    if ((bitCrush || drive > 0) && typeof this.ctx.createWaveShaper === 'function') {
+      const shaper = this.ctx.createWaveShaper();
+      if (bitCrush && this.curves.bitCrush) {
+        shaper.curve = this.curves.bitCrush;
+        shaper.oversample = 'none';
+      } else {
+        shaper.curve = drive >= 2 ? this.curves.heavyDrive : this.curves.overdrive;
+        shaper.oversample = '2x';
+      }
+      stage.connect(shaper);
+      stage = shaper;
+      voice.nodes.push(shaper);
+    }
+
+    if (options.filterType && VALID_FILTER_TYPES.has(options.filterType)) {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = options.filterType;
+      const fStart = clampFreq(this.ctx, options.filterFreqStart ?? 2400, 2400);
+      const fEnd = clampFreq(this.ctx, options.filterFreqEnd ?? fStart, fStart);
+      safeSetValue(filter.frequency, fStart, t0);
+      if (fEnd !== fStart) {
+        safeExpRamp(filter.frequency, fEnd, t0 + safeDur);
+      }
+      safeSetValue(filter.Q, clampAudioParam(options.q, 0.0001, 20, 1.0), t0);
+      stage.connect(filter);
+      stage = filter;
+      voice.nodes.push(filter);
+    }
+
+    return stage;
+  }
+
+  playToneSweep({
+    type = 'sine',
+    freqStart = 440,
+    freqEnd = freqStart,
+    freqMid = null,
+    midRatio = 0.35,
+    dur = 0.12,
+    vol = 0.2,
+    delay = 0,
+    attack = 0.003,
+    sustain = 0.45,
+    tail = 0.03,
+    filterType = null,
+    filterFreqStart = 2400,
+    filterFreqEnd = filterFreqStart,
+    q = 1.0,
+    drive = 0,
+    bitCrush = false,
+    vibratoRate = 0,
+    vibratoDepth = 0,
+    wetSend = 0,
+    delaySend = 0,
+    bus = 'sfx',
+    pan = 0,
+    priority = 2
+  } = {}) {
+    const timing = this._prepareVoiceTiming(delay, dur, tail);
+    if (!timing) return null;
+    const { t0, dur: safeDur, tStop } = timing;
+    const f0 = clampFreq(this.ctx, freqStart, 440);
+    const f1 = clampFreq(this.ctx, freqEnd, f0);
+    const peakVol = clampAudioParam(vol, 0.001, 1.5, 0.2);
+
+    const voice = this._beginVoice('tone_sweep', priority, t0, tStop);
+    const out = this._createOutputStage(voice, {
+      bus,
+      pan,
+      reverbSend: clampAudioParam(wetSend, 0, 1, 0),
+      delaySend: clampAudioParam(delaySend, 0, 1, 0)
+    });
+
+    const osc = this.ctx.createOscillator();
+    osc.type = VALID_OSC_TYPES.has(type) ? type : 'sine';
+    safeSetValue(osc.frequency, f0, t0);
+    if (Number.isFinite(freqMid)) {
+      const fm = clampFreq(this.ctx, freqMid, f0);
+      const tMid = t0 + safeDur * clampAudioParam(midRatio, 0.05, 0.95, 0.35);
+      safeExpRamp(osc.frequency, fm, tMid);
+      if (f1 !== fm) {
+        safeExpRamp(osc.frequency, f1, t0 + safeDur);
+      }
+    } else if (f1 !== f0) {
+      safeExpRamp(osc.frequency, f1, t0 + safeDur);
+    }
+
+    if (vibratoRate > 0 && vibratoDepth > 0) {
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine';
+      safeSetValue(lfo.frequency, clampAudioParam(vibratoRate, 0.5, 40, 6), t0);
+      const lfoGain = this.ctx.createGain();
+      safeSetValue(lfoGain.gain, Math.max(MIN_AUDIO_PARAM_EXP, f0 * clampAudioParam(vibratoDepth, 0.001, 0.5, 0.05)), t0);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(t0);
+      lfo.stop(tStop);
+      voice.nodes.push(lfo, lfoGain);
+      voice.sources.push(lfo);
+    }
+
+    const stage = this._applyToneShapeStage(voice, osc, t0, safeDur, {
+      drive,
+      bitCrush,
+      filterType,
+      filterFreqStart,
+      filterFreqEnd,
+      q
+    });
+    stage.connect(out);
+
+    this._scheduleEnvADSR(out.gain, peakVol, t0, safeDur, tStop, attack, sustain);
+    osc.start(t0);
+    osc.stop(tStop);
+
+    voice.nodes.push(osc);
+    voice.sources.push(osc);
+    return this._finalizeVoice(voice);
+  }
+
+  playFMVoice({
+    carrierType = 'sine',
+    modType = 'sine',
+    freqStart = 440,
+    freqEnd = freqStart,
+    modRatio = 2.0,
+    modIndexStart = 3.0,
+    modIndexEnd = 0.5,
+    dur = 0.15,
+    vol = 0.2,
+    delay = 0,
+    attack = 0.002,
+    sustain = 0.4,
+    tail = 0.035,
+    filterType = null,
+    filterFreqStart = 3600,
+    filterFreqEnd = filterFreqStart,
+    q = 1.2,
+    drive = 0,
+    bitCrush = false,
+    wetSend = 0.08,
+    delaySend = 0,
+    bus = 'sfx',
+    pan = 0,
+    priority = 2
+  } = {}) {
+    const timing = this._prepareVoiceTiming(delay, dur, tail);
+    if (!timing) return null;
+    const { t0, dur: safeDur, tStop } = timing;
+    const f0 = clampFreq(this.ctx, freqStart, 440);
+    const f1 = clampFreq(this.ctx, freqEnd, f0);
+    const ratio = clampAudioParam(modRatio, 0.25, 16, 2.0);
+    const idx0 = clampAudioParam(modIndexStart, 0.05, 16, 3.0);
+    const idx1 = clampAudioParam(modIndexEnd, 0.01, 16, 0.5);
+    const peakVol = clampAudioParam(vol, 0.001, 1.5, 0.2);
+
+    const voice = this._beginVoice('fm_voice', priority, t0, tStop);
+    const out = this._createOutputStage(voice, {
+      bus,
+      pan,
+      reverbSend: clampAudioParam(wetSend, 0, 1, 0.08),
+      delaySend: clampAudioParam(delaySend, 0, 1, 0)
+    });
+
+    const carrier = this.ctx.createOscillator();
+    carrier.type = VALID_OSC_TYPES.has(carrierType) ? carrierType : 'sine';
+    safeSetValue(carrier.frequency, f0, t0);
+    if (f1 !== f0) {
+      safeExpRamp(carrier.frequency, f1, t0 + safeDur);
+    }
+
+    const mod = this.ctx.createOscillator();
+    mod.type = VALID_OSC_TYPES.has(modType) ? modType : 'sine';
+    const m0 = clampFreq(this.ctx, f0 * ratio, f0 * 2);
+    const m1 = clampFreq(this.ctx, f1 * ratio, m0);
+    safeSetValue(mod.frequency, m0, t0);
+    if (m1 !== m0) {
+      safeExpRamp(mod.frequency, m1, t0 + safeDur);
+    }
+
+    const modGain = this.ctx.createGain();
+    safeSetValue(modGain.gain, Math.max(MIN_AUDIO_PARAM_EXP, f0 * idx0), t0);
+    safeExpRamp(modGain.gain, Math.max(MIN_AUDIO_PARAM_EXP, f1 * idx1), t0 + safeDur);
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+
+    const stage = this._applyToneShapeStage(voice, carrier, t0, safeDur, {
+      drive,
+      bitCrush,
+      filterType,
+      filterFreqStart,
+      filterFreqEnd,
+      q
+    });
+    stage.connect(out);
+
+    this._scheduleEnvADSR(out.gain, peakVol, t0, safeDur, tStop, attack, sustain);
+    mod.start(t0);
+    carrier.start(t0);
+    mod.stop(tStop);
+    carrier.stop(tStop);
+
+    voice.nodes.push(carrier, mod, modGain);
+    voice.sources.push(carrier, mod);
+    return this._finalizeVoice(voice);
+  }
+
+  playFormantSyllable({
+    pitchStart = 175,
+    pitchMid = null,
+    pitchEnd = pitchStart,
+    formantsStart = [730, 1090, 2440],
+    formantsEnd = formantsStart,
+    formantQ = [4.5, 6.2, 7.5],
+    formantGains = [1.0, 0.72, 0.36],
+    dur = 0.14,
+    vol = 0.28,
+    delay = 0,
+    attack = 0.008,
+    sustain = 0.78,
+    tail = 0.035,
+    oscType = 'sawtooth',
+    subMix = 0.28,
+    vibratoRate = 5.5,
+    vibratoDepth = 0.008,
+    consonant = null,
+    bitCrush = true,
+    drive = 1,
+    cabCutoff = 4800,
+    wetSend = 0.18,
+    delaySend = 0.12,
+    bus = 'sfx',
+    pan = 0,
+    priority = 3
+  } = {}) {
+    const safeTail = Math.max(0.03, clampAudioParam(tail, 0.03, 1, 0.035));
+    const timing = this._prepareVoiceTiming(delay, dur, safeTail);
+    if (!timing) return null;
+    const { t0, dur: safeDur, tStop } = timing;
+    const peakVol = clampAudioParam(vol, 0.001, 1.5, 0.28);
+
+    const voice = this._beginVoice('formant_voice', priority, t0, tStop);
+    const out = this._createOutputStage(voice, {
+      bus,
+      pan,
+      reverbSend: clampAudioParam(wetSend, 0, 1, 0.18),
+      delaySend: clampAudioParam(delaySend, 0, 1, 0.12)
+    });
+
+    const srcBus = this.ctx.createGain();
+    safeSetValue(srcBus.gain, 1.0, t0);
+    voice.nodes.push(srcBus);
+
+    const p0 = clampFreq(this.ctx, pitchStart, 175);
+    const p1 = clampFreq(this.ctx, pitchEnd, p0);
+    const glottal = this.ctx.createOscillator();
+    glottal.type = VALID_OSC_TYPES.has(oscType) ? oscType : 'sawtooth';
+    safeSetValue(glottal.frequency, p0, t0);
+    if (Number.isFinite(pitchMid)) {
+      const pm = clampFreq(this.ctx, pitchMid, p0);
+      safeExpRamp(glottal.frequency, pm, t0 + safeDur * 0.42);
+      if (p1 !== pm) {
+        safeExpRamp(glottal.frequency, p1, t0 + safeDur);
+      }
+    } else if (p1 !== p0) {
+      safeExpRamp(glottal.frequency, p1, t0 + safeDur);
+    }
+    glottal.connect(srcBus);
+    glottal.start(t0);
+    glottal.stop(tStop);
+    voice.nodes.push(glottal);
+    voice.sources.push(glottal);
+
+    const safeSubMix = clampAudioParam(subMix, 0, 1, 0.28);
+    if (safeSubMix > 0) {
+      const subOsc = this.ctx.createOscillator();
+      subOsc.type = 'square';
+      const subFactor = p0 >= 120 ? 0.5 : 1.006;
+      const sp0 = clampFreq(this.ctx, p0 * subFactor, p0);
+      const sp1 = clampFreq(this.ctx, p1 * subFactor, sp0);
+      safeSetValue(subOsc.frequency, sp0, t0);
+      if (sp1 !== sp0) {
+        safeExpRamp(subOsc.frequency, sp1, t0 + safeDur);
+      }
+      const subGain = this.ctx.createGain();
+      safeSetValue(subGain.gain, safeSubMix, t0);
+      subOsc.connect(subGain);
+      subGain.connect(srcBus);
+      subOsc.start(t0);
+      subOsc.stop(tStop);
+      voice.nodes.push(subOsc, subGain);
+      voice.sources.push(subOsc);
+    }
+
+    if (vibratoRate > 0 && vibratoDepth > 0 && safeDur >= 0.08) {
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine';
+      safeSetValue(lfo.frequency, clampAudioParam(vibratoRate, 1, 20, 5.5), t0);
+      const lfoGain = this.ctx.createGain();
+      safeSetValue(lfoGain.gain, Math.max(MIN_AUDIO_PARAM_EXP, p0 * clampAudioParam(vibratoDepth, 0.001, 0.05, 0.008)), t0);
+      lfo.connect(lfoGain);
+      lfoGain.connect(glottal.frequency);
+      lfo.start(t0);
+      lfo.stop(tStop);
+      voice.nodes.push(lfo, lfoGain);
+      voice.sources.push(lfo);
+    }
+
+    const fSum = this.ctx.createGain();
+    safeSetValue(fSum.gain, 1.0, t0);
+    voice.nodes.push(fSum);
+
+    const baseFormants = Array.isArray(formantsStart) && formantsStart.length > 0
+      ? formantsStart
+      : [730, 1090, 2440];
+    const targetFormants = Array.isArray(formantsEnd) && formantsEnd.length > 0
+      ? formantsEnd
+      : baseFormants;
+    const defaultQs = [4.5, 6.2, 7.5];
+    const defaultGains = [1.0, 0.72, 0.36];
+    const count = Math.min(3, baseFormants.length);
+
+    for (let i = 0; i < count; i++) {
+      const fStart = clampFreq(this.ctx, baseFormants[i], [730, 1090, 2440][i]);
+      const fEnd = clampFreq(this.ctx, targetFormants[i] ?? fStart, fStart);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      safeSetValue(bp.frequency, fStart, t0);
+      if (fEnd !== fStart) {
+        safeExpRamp(bp.frequency, fEnd, t0 + safeDur);
+      }
+      const qVal = Array.isArray(formantQ) ? formantQ[i] : formantQ;
+      safeSetValue(bp.Q, clampAudioParam(qVal, 0.5, 16, defaultQs[i]), t0);
+
+      const fg = this.ctx.createGain();
+      const gVal = Array.isArray(formantGains) ? formantGains[i] : formantGains;
+      safeSetValue(fg.gain, clampAudioParam(gVal, 0, 2, defaultGains[i]), t0);
+
+      srcBus.connect(bp);
+      bp.connect(fg);
+      fg.connect(fSum);
+      voice.nodes.push(bp, fg);
+    }
+
+    if (consonant && Number(consonant.gain) > 0) {
+      const cDur = clampAudioParam(consonant.dur, 0.012, Math.min(0.08, safeDur * 0.65), 0.028);
+      const cStop = Math.min(tStop - 0.004, t0 + cDur);
+      if (cStop > t0 + 0.005) {
+        const cBuf = consonant.noiseType === 'pink' ? 'pinkNoise' : 'whiteNoise';
+        const cSrc = this._createNoiseSource(voice, cBuf, t0, cStop);
+        const cFilter = this.ctx.createBiquadFilter();
+        cFilter.type = consonant.type === 'fricative' ? 'highpass' : 'bandpass';
+        safeSetValue(cFilter.frequency, clampFreq(this.ctx, consonant.freq ?? 2800, 2800), t0);
+        safeSetValue(cFilter.Q, clampAudioParam(consonant.q, 0.5, 10, 1.8), t0);
+
+        const cGain = this.ctx.createGain();
+        safeSetValue(cGain.gain, Math.max(MIN_AUDIO_PARAM_EXP, clampAudioParam(consonant.gain, 0.01, 1.2, 0.28)), t0);
+        safeExpRamp(cGain.gain, MIN_AUDIO_PARAM_EXP, cStop);
+
+        cSrc.connect(cFilter);
+        cFilter.connect(cGain);
+        cGain.connect(fSum);
+        voice.nodes.push(cFilter, cGain);
+      }
+    }
+
+    let stage = fSum;
+    if (bitCrush && this.curves.bitCrush && typeof this.ctx.createWaveShaper === 'function') {
+      const preCrush = this.ctx.createGain();
+      safeSetValue(preCrush.gain, 0.85, t0);
+      const crusher = this.ctx.createWaveShaper();
+      crusher.curve = this.curves.bitCrush;
+      crusher.oversample = 'none';
+      stage.connect(preCrush);
+      preCrush.connect(crusher);
+      stage = crusher;
+      voice.nodes.push(preCrush, crusher);
+    }
+
+    const safeDrive = clampAudioParam(drive, 0, 4, 0);
+    if (safeDrive > 0 && typeof this.ctx.createWaveShaper === 'function') {
+      const shaper = this.ctx.createWaveShaper();
+      shaper.curve = safeDrive >= 2 ? this.curves.heavyDrive : this.curves.overdrive;
+      shaper.oversample = '2x';
+      stage.connect(shaper);
+      stage = shaper;
+      voice.nodes.push(shaper);
+    }
+
+    const cabFilter = this.ctx.createBiquadFilter();
+    cabFilter.type = 'lowpass';
+    safeSetValue(cabFilter.frequency, clampFreq(this.ctx, cabCutoff, 4800), t0);
+    safeSetValue(cabFilter.Q, 1.1, t0);
+    stage.connect(cabFilter);
+    cabFilter.connect(out);
+    voice.nodes.push(cabFilter);
+
+    this._scheduleEnvADSR(out.gain, peakVol, t0, safeDur, tStop, attack, sustain);
     return this._finalizeVoice(voice);
   }
 }
