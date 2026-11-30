@@ -95,6 +95,8 @@ if (!globalThis.performance) {
 globalThis.requestAnimationFrame = () => {};
 
 await import('../src/game.js');
+const { G } = await import('../src/core/state.js');
+const { MAX_LIGHTS, collectFrameLights, getBiomeAtmosphere } = await import('../src/render/lights.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -341,6 +343,14 @@ assert(
   `Invalid render dimensions: ${renderInfoInit.width}x${renderInfoInit.height}`
 );
 
+assert(
+  typeof renderInfoInit.lastLightCount === 'number' &&
+    Number.isInteger(renderInfoInit.lastLightCount) &&
+    renderInfoInit.lastLightCount >= 0 &&
+    renderInfoInit.lastLightCount <= MAX_LIGHTS,
+  `Invalid lastLightCount: ${renderInfoInit.lastLightCount}`
+);
+
 for (const preset of ['CLEAN', 'RAW', 'FULL']) {
   const applied = api.setFxPreset(preset);
   const info = api.getRenderInfo();
@@ -351,10 +361,120 @@ for (const preset of ['CLEAN', 'RAW', 'FULL']) {
   api.stepFrames(1);
 }
 
+// 11. Dynamic Lighting Bounds, Emitter Detection, Biome Atmosphere & Zero NaNs
+function assertValidLightPack(pack, label) {
+  assert(
+    pack && Number.isInteger(pack.count) && pack.count >= 0 && pack.count <= MAX_LIGHTS,
+    `${label}: light count out of bounds (${pack?.count})`
+  );
+  assert(
+    pack.positions instanceof Float32Array && pack.positions.length === MAX_LIGHTS * 2,
+    `${label}: invalid positions buffer`
+  );
+  assert(
+    pack.colors instanceof Float32Array && pack.colors.length === MAX_LIGHTS * 3,
+    `${label}: invalid colors buffer`
+  );
+  assert(
+    pack.params instanceof Float32Array && pack.params.length === MAX_LIGHTS * 2,
+    `${label}: invalid params buffer`
+  );
+  for (let i = 0; i < pack.positions.length; i++) {
+    assert(Number.isFinite(pack.positions[i]), `${label}: non-finite position at ${i}`);
+  }
+  for (let i = 0; i < pack.colors.length; i++) {
+    assert(
+      Number.isFinite(pack.colors[i]) && pack.colors[i] >= 0 && pack.colors[i] <= 1,
+      `${label}: invalid color channel at ${i}: ${pack.colors[i]}`
+    );
+  }
+  for (let i = 0; i < pack.params.length; i++) {
+    assert(Number.isFinite(pack.params[i]), `${label}: non-finite param at ${i}`);
+  }
+  for (let i = 0; i < pack.count; i++) {
+    const radiusUV = pack.params[i * 2];
+    const intensity = pack.params[i * 2 + 1];
+    assert(radiusUV > 0 && radiusUV <= 0.5, `${label}: invalid radiusUV ${radiusUV} at ${i}`);
+    assert(intensity > 0, `${label}: invalid intensity ${intensity} at ${i}`);
+  }
+}
+
+const expectedAtmoModes = {
+  georgetown: 'sunset_shafts',
+  penang_hill: 'golden_incense',
+  bayan_lepas: 'neon_rain',
+  ferry_strait: 'storm_rain',
+  balik_pulau: 'bio_spores'
+};
+for (const [biome, expectedMode] of Object.entries(expectedAtmoModes)) {
+  const atmo = getBiomeAtmosphere(biome, 1.25);
+  assert(atmo.mode === expectedMode, `Expected atmosphere mode ${expectedMode} for ${biome}, got ${atmo.mode}`);
+  assert(atmo.shadowFloor >= 0.65 && atmo.shadowFloor <= 0.90, `Unreadable shadowFloor for ${biome}: ${atmo.shadowFloor}`);
+  assert(Number.isFinite(atmo.bloomStrength) && atmo.bloomStrength > 0, `Invalid bloomStrength for ${biome}`);
+  assert(Number.isFinite(atmo.atmoStrength) && atmo.atmoStrength > 0, `Invalid atmoStrength for ${biome}`);
+  for (const ch of [...atmo.ambientTint, ...atmo.atmoColor]) {
+    assert(Number.isFinite(ch), `Non-finite atmosphere color channel for ${biome}`);
+  }
+}
+
+for (let m = 0; m < 5; m++) {
+  api.loadMission(m, 'ah_keong');
+  api.stepFrames(1);
+  const stageLights = collectFrameLights(G);
+  assertValidLightPack(stageLights, `mission-${m + 1}`);
+  const info = api.getRenderInfo();
+  assert(
+    info.lastLightCount === stageLights.count,
+    `Expected getRenderInfo().lastLightCount (${info.lastLightCount}) === collectFrameLights (${stageLights.count})`
+  );
+}
+
+api.setSeed(77);
+api.loadMission(0, 'ah_keong');
+api.stepFrames(1);
+const baseLights = collectFrameLights(G);
+assertValidLightPack(baseLights, 'dynamic-base');
+
+G.firePools.push({ x: G.camX + 180, y: 236, width: 52, life: 3.0, tick: 0 });
+G.gasClouds.push({ x: G.camX + 240, y: 224, radius: 46, life: 4.0, maxLife: 4.0, tickTimer: 0, puffs: [] });
+G.explosions.push({ x: G.camX + 290, y: 170, delay: 0, frameTimer: 0, frame: 1, style: 'thermobaric', scale: 1.2 });
+G.lightningArcs.push({ x1: G.camX + 160, y1: 180, x2: G.camX + 310, y2: 140, life: 0.2 });
+const combatLights = collectFrameLights(G);
+assertValidLightPack(combatLights, 'dynamic-combat');
+assert(
+  combatLights.count > baseLights.count,
+  `Expected dynamic fire/gas/explosion/lightning emitters to increase lights (${baseLights.count} -> ${combatLights.count})`
+);
+
+api.jumpToBoss(0, 'ah_keong', 1);
+const bossLights = collectFrameLights(G);
+assertValidLightPack(bossLights, 'boss-scene');
+assert(api.getRenderInfo().lastLightCount === bossLights.count, 'Boss scene lastLightCount mismatch');
+
+for (let i = 0; i < 40; i++) {
+  G.explosions.push({
+    x: G.camX + 60 + (i % 10) * 38,
+    y: 90 + Math.floor(i / 10) * 32,
+    delay: 0,
+    frameTimer: 0,
+    frame: 0,
+    style: 'cryo',
+    scale: 1.0
+  });
+}
+G.explosions.push({ x: Number.NaN, y: Number.NaN, delay: 0, frameTimer: 0, frame: 0, style: 'fire', scale: 1.0 });
+const clampedLights = collectFrameLights(G);
+assertValidLightPack(clampedLights, 'clamped-overflow');
+assert(clampedLights.count === MAX_LIGHTS, `Expected overflow lights clamped to ${MAX_LIGHTS}, got ${clampedLights.count}`);
+assert(
+  Math.abs(clampedLights.colors[0] - 0.4) < 0.05 && Math.abs(clampedLights.colors[2] - 1.0) < 0.05,
+  'Expected high-priority cryo explosions to outrank ambient lanterns during light clamping'
+);
+
 // Verify JSON serializability of getSnapshot()
 const serialized = JSON.parse(JSON.stringify(api.getSnapshot()));
 assert(serialized && typeof serialized === 'object', 'Snapshot must be JSON-serializable');
 
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback & FX presets verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets & dynamic lighting verified.`
 );

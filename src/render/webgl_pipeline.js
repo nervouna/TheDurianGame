@@ -1,4 +1,5 @@
 import { G } from '../core/state.js';
+import { MAX_LIGHTS, getBiomeAtmosphere } from './lights.js';
 
 export const OFFSCREEN_WIDTH = 1024;
 export const OFFSCREEN_HEIGHT = 576;
@@ -24,22 +25,147 @@ void main() {
 
 export const COMPOSITOR_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
+precision highp int;
+
+const int MAX_LIGHTS = 32;
 
 uniform sampler2D uSceneTex;
 uniform sampler2D uUiTex;
 uniform vec2 uResolution;
 uniform vec2 uSceneResolution;
 uniform float uTime;
+uniform float uCamX;
 uniform int uFxPreset;
+
+uniform int uLightCount;
+uniform vec2 uLightPos[MAX_LIGHTS];
+uniform vec3 uLightColor[MAX_LIGHTS];
+uniform vec2 uLightParam[MAX_LIGHTS];
+
+uniform vec3 uAmbientTint;
+uniform float uShadowFloor;
+uniform float uBloomStrength;
+uniform int uAtmoMode;
+uniform vec3 uAtmoColor;
+uniform float uAtmoStrength;
 
 in vec2 vUv;
 out vec4 fragColor;
 
+float quantizedFalloff(float dist, float radius) {
+  float r = max(radius, 0.001);
+  float t = clamp(1.0 - dist / r, 0.0, 1.0);
+  float smoothAtt = t * t * (3.0 - 2.0 * t);
+  float bands = 6.0;
+  float stepped = floor(smoothAtt * bands) / bands;
+  float frac = fract(smoothAtt * bands);
+  float softStep = stepped + smoothstep(0.32, 0.68, frac) / bands;
+  return mix(smoothAtt, softStep, 0.55);
+}
+
+vec3 extractEmissive(vec3 col) {
+  float maxC = max(col.r, max(col.g, col.b));
+  float minC = min(col.r, min(col.g, col.b));
+  float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  float chromaGlow = smoothstep(0.72, 0.94, maxC * (0.45 + 0.55 * sat));
+  float whiteHotGlow = smoothstep(0.92, 1.0, luma);
+  float mask = max(chromaGlow, whiteHotGlow * 0.85);
+  return col * mask;
+}
+
+vec3 sampleSelectiveBloom(vec2 uv, vec2 texel) {
+  vec2 inner = texel * 2.5;
+  vec2 outer = texel * 4.2;
+  vec3 acc = vec3(0.0);
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(inner.x, 0.0)).rgb) * 0.15;
+  acc += extractEmissive(texture(uSceneTex, uv - vec2(inner.x, 0.0)).rgb) * 0.15;
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(0.0, inner.y)).rgb) * 0.15;
+  acc += extractEmissive(texture(uSceneTex, uv - vec2(0.0, inner.y)).rgb) * 0.15;
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(outer.x, outer.y)).rgb) * 0.10;
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(-outer.x, outer.y)).rgb) * 0.10;
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(outer.x, -outer.y)).rgb) * 0.10;
+  acc += extractEmissive(texture(uSceneTex, uv + vec2(-outer.x, -outer.y)).rgb) * 0.10;
+  return acc;
+}
+
+vec3 computeAtmosphere(vec2 uv) {
+  float skyFade = smoothstep(0.92, 0.08, uv.y);
+  if (uAtmoMode == 0) {
+    float coord = uv.x + uv.y * 0.52 + uCamX * 0.00025;
+    float s1 = pow(0.5 + 0.5 * sin(coord * 14.0 + uTime * 0.25), 2.0);
+    float s2 = 0.5 + 0.5 * sin(coord * 6.0 - uTime * 0.18 + 1.1);
+    float shaft = s1 * s2 * skyFade;
+    return uAtmoColor * (shaft * uAtmoStrength);
+  }
+  if (uAtmoMode == 1) {
+    float coord = uv.x - uv.y * 0.45 + uCamX * 0.00022;
+    float rays = pow(0.5 + 0.5 * sin(coord * 16.0 + uTime * 0.32), 2.0) * skyFade;
+    float mist = smoothstep(0.38, 0.78, uv.y) * smoothstep(0.96, 0.64, uv.y);
+    float shimmer = 0.55 + 0.45 * sin(uv.x * 22.0 + uTime * 0.9);
+    return uAtmoColor * ((rays * 0.75 + mist * shimmer * 0.35) * uAtmoStrength);
+  }
+  if (uAtmoMode == 2) {
+    float slant = uv.x * 24.0 + uv.y * 7.5 - uTime * 2.6 + uCamX * 0.00045;
+    float gleam = pow(0.5 + 0.5 * sin(slant), 4.0) * (0.5 + 0.5 * sin(uv.y * 12.0 - uTime * 1.4));
+    float hueMix = 0.5 + 0.5 * sin(uv.x * 6.0 + uTime * 0.6);
+    vec3 neonTint = mix(uAtmoColor, vec3(1.0, 0.22, 0.68), hueMix * 0.48);
+    float wetGround = smoothstep(0.76, 0.96, uv.y) * 0.55;
+    return neonTint * ((gleam * 0.65 + wetGround) * uAtmoStrength);
+  }
+  if (uAtmoMode == 3) {
+    float slant = uv.x * 20.0 + uv.y * 6.0 - uTime * 3.2 + uCamX * 0.0004;
+    float rain = pow(0.5 + 0.5 * sin(slant), 3.0) * skyFade;
+    float seaMist = smoothstep(0.72, 0.95, uv.y) * 0.45;
+    return uAtmoColor * ((rain * 0.65 + seaMist) * uAtmoStrength);
+  }
+  float drift = 0.5 + 0.5 * sin(uv.x * 11.0 + uCamX * 0.0003 + uTime * 0.7) * cos(uv.y * 9.0 - uTime * 0.55);
+  float band = smoothstep(0.14, 0.55, uv.y) * smoothstep(0.95, 0.62, uv.y);
+  float bioHue = 0.5 + 0.5 * sin(uv.x * 5.0 - uTime * 0.4);
+  vec3 bioTint = mix(uAtmoColor, vec3(0.78, 0.36, 1.0), bioHue * 0.40);
+  return bioTint * (drift * band * uAtmoStrength);
+}
+
+vec3 softShoulder(vec3 col) {
+  vec3 base = min(col, vec3(0.84));
+  vec3 over = max(col - vec3(0.84), vec3(0.0));
+  return base + 0.16 * (over / (vec3(0.16) + over));
+}
+
 void main() {
   vec4 sceneColor = texture(uSceneTex, vUv);
   vec4 uiColor = texture(uUiTex, vUv);
-  vec3 composited = sceneColor.rgb * (1.0 - uiColor.a) + uiColor.rgb;
-  fragColor = vec4(composited, 1.0);
+
+  if (uFxPreset == 0) {
+    vec3 rawComposite = sceneColor.rgb * (1.0 - uiColor.a) + uiColor.rgb;
+    fragColor = vec4(rawComposite, 1.0);
+    return;
+  }
+
+  vec2 logicalGrid = vec2(512.0, 288.0);
+  vec2 lightUv = (floor(vUv * logicalGrid) + 0.5) / logicalGrid;
+  float aspectY = uSceneResolution.y / max(uSceneResolution.x, 1.0);
+
+  vec3 lightAccum = vec3(0.0);
+  int count = clamp(uLightCount, 0, MAX_LIGHTS);
+  for (int i = 0; i < MAX_LIGHTS; i++) {
+    if (i >= count) break;
+    vec2 delta = vec2(lightUv.x - uLightPos[i].x, (lightUv.y - uLightPos[i].y) * aspectY);
+    float dist = length(delta);
+    float att = quantizedFalloff(dist, uLightParam[i].x);
+    lightAccum += uLightColor[i] * (att * uLightParam[i].y);
+  }
+
+  vec3 ambient = uAmbientTint * clamp(uShadowFloor, 0.55, 0.95);
+  vec3 litScene = sceneColor.rgb * (ambient + lightAccum * 0.88) + lightAccum * 0.08;
+
+  vec2 texel = 1.0 / max(uSceneResolution, vec2(1.0));
+  vec3 bloom = sampleSelectiveBloom(vUv, texel);
+  vec3 atmo = computeAtmosphere(lightUv);
+
+  vec3 shaded = softShoulder(litScene + bloom * uBloomStrength + atmo);
+  vec3 composited = shaded * (1.0 - uiColor.a) + uiColor.rgb;
+  fragColor = vec4(clamp(composited, 0.0, 1.0), 1.0);
 }
 `;
 
@@ -188,6 +314,107 @@ function uploadLayerTexture(gl, texture, unit, sourceCanvas) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
 }
 
+function getArrayUniformLocation(getUniformLocation, name) {
+  const loc = getUniformLocation(name);
+  return loc !== null ? loc : getUniformLocation(`${name}[0]`);
+}
+
+function resolveFloatBuffer(source, staging, expectedLength) {
+  if (source instanceof Float32Array && source.length === expectedLength) {
+    return source;
+  }
+  staging.fill(0);
+  if (source && typeof source.length === 'number') {
+    const count = Math.min(expectedLength, source.length);
+    for (let i = 0; i < count; i++) {
+      const val = Number(source[i]);
+      staging[i] = Number.isFinite(val) ? val : 0;
+    }
+  }
+  return staging;
+}
+
+function uploadLightingUniforms(gl, getUniformLocation, frameParams, lightCount, preset, staging) {
+  const camX = Number(frameParams?.camX ?? G.camX ?? 0);
+  const uCamX = getUniformLocation('uCamX');
+  if (uCamX !== null) {
+    gl.uniform1f(uCamX, Number.isFinite(camX) ? camX : 0);
+  }
+
+  const effectiveLights = preset === 'RAW' ? 0 : lightCount;
+  const uLightCount = getUniformLocation('uLightCount');
+  if (uLightCount !== null) {
+    gl.uniform1i(uLightCount, effectiveLights);
+  }
+
+  if (preset === 'RAW') return;
+
+  if (effectiveLights > 0 && frameParams?.lights) {
+    const uLightPos = getArrayUniformLocation(getUniformLocation, 'uLightPos');
+    const uLightColor = getArrayUniformLocation(getUniformLocation, 'uLightColor');
+    const uLightParam = getArrayUniformLocation(getUniformLocation, 'uLightParam');
+
+    if (uLightPos !== null) {
+      gl.uniform2fv(
+        uLightPos,
+        resolveFloatBuffer(frameParams.lights.positions, staging.positions, MAX_LIGHTS * 2)
+      );
+    }
+    if (uLightColor !== null) {
+      gl.uniform3fv(
+        uLightColor,
+        resolveFloatBuffer(frameParams.lights.colors, staging.colors, MAX_LIGHTS * 3)
+      );
+    }
+    if (uLightParam !== null) {
+      gl.uniform2fv(
+        uLightParam,
+        resolveFloatBuffer(frameParams.lights.params, staging.params, MAX_LIGHTS * 2)
+      );
+    }
+  }
+
+  const timeVal = Number(frameParams?.time ?? G.time ?? 0);
+  const biomeVal = frameParams?.biome ?? G.currentBiome;
+  const atmo = frameParams?.atmosphere || getBiomeAtmosphere(biomeVal, Number.isFinite(timeVal) ? timeVal : 0);
+
+  const uAmbientTint = getUniformLocation('uAmbientTint');
+  const uShadowFloor = getUniformLocation('uShadowFloor');
+  const uBloomStrength = getUniformLocation('uBloomStrength');
+  const uAtmoMode = getUniformLocation('uAtmoMode');
+  const uAtmoColor = getUniformLocation('uAtmoColor');
+  const uAtmoStrength = getUniformLocation('uAtmoStrength');
+
+  if (uAmbientTint !== null) {
+    gl.uniform3f(
+      uAmbientTint,
+      atmo.ambientTint?.[0] ?? 1.0,
+      atmo.ambientTint?.[1] ?? 1.0,
+      atmo.ambientTint?.[2] ?? 1.0
+    );
+  }
+  if (uShadowFloor !== null) {
+    gl.uniform1f(uShadowFloor, Number.isFinite(atmo.shadowFloor) ? atmo.shadowFloor : 0.78);
+  }
+  if (uBloomStrength !== null) {
+    gl.uniform1f(uBloomStrength, Number.isFinite(atmo.bloomStrength) ? atmo.bloomStrength : 0.45);
+  }
+  if (uAtmoMode !== null) {
+    gl.uniform1i(uAtmoMode, Number.isInteger(atmo.modeCode) ? atmo.modeCode : 0);
+  }
+  if (uAtmoColor !== null) {
+    gl.uniform3f(
+      uAtmoColor,
+      atmo.atmoColor?.[0] ?? 1.0,
+      atmo.atmoColor?.[1] ?? 0.8,
+      atmo.atmoColor?.[2] ?? 0.5
+    );
+  }
+  if (uAtmoStrength !== null) {
+    gl.uniform1f(uAtmoStrength, Number.isFinite(atmo.atmoStrength) ? atmo.atmoStrength : 0.14);
+  }
+}
+
 export function createRenderPipeline(displayCanvas, options = {}) {
   const offScene = createOffscreenSurface(OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT);
   const offUi = createOffscreenSurface(OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT);
@@ -196,7 +423,14 @@ export function createRenderPipeline(displayCanvas, options = {}) {
   let displayWidth = Math.max(1, Number(displayCanvas?.width) || OFFSCREEN_WIDTH);
   let displayHeight = Math.max(1, Number(displayCanvas?.height) || OFFSCREEN_HEIGHT);
   let currentPreset = normalizeFxPreset(G.fxPreset, 'FULL');
+  let lastLightCount = 0;
   G.fxPreset = currentPreset;
+
+  const stagingLights = {
+    positions: new Float32Array(MAX_LIGHTS * 2),
+    colors: new Float32Array(MAX_LIGHTS * 3),
+    params: new Float32Array(MAX_LIGHTS * 2)
+  };
 
   const glState = hasOffscreen ? initWebGL2(displayCanvas, options) : null;
   const webglAvailable = Boolean(glState);
@@ -231,7 +465,8 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       preset: currentPreset,
       width: displayWidth,
       height: displayHeight,
-      webglAvailable
+      webglAvailable,
+      lastLightCount
     };
   }
 
@@ -256,6 +491,11 @@ export function createRenderPipeline(displayCanvas, options = {}) {
     if (frameParams && frameParams.fxPreset !== undefined) {
       setPreset(frameParams.fxPreset);
     }
+    const rawLightCount =
+      frameParams?.lights && Number.isFinite(Number(frameParams.lights.count))
+        ? Math.floor(Number(frameParams.lights.count))
+        : 0;
+    lastLightCount = Math.max(0, Math.min(MAX_LIGHTS, rawLightCount));
 
     if (glState) {
       const { gl, program, vao, sceneTex, uiTex, getUniformLocation } = glState;
@@ -290,6 +530,8 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       }
       if (uTime !== null) gl.uniform1f(uTime, Number(frameParams?.time ?? G.time ?? 0));
       if (uFxPreset !== null) gl.uniform1i(uFxPreset, PRESET_CODES[currentPreset] ?? PRESET_CODES.FULL);
+
+      uploadLightingUniforms(gl, getUniformLocation, frameParams, lastLightCount, currentPreset, stagingLights);
 
       if (typeof options.applyUniforms === 'function') {
         options.applyUniforms(gl, glState, frameParams, {
