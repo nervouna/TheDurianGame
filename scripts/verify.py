@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CI verification for Durian Slug: Penang Liberation (v1.0)."""
+"""CI verification for Durian Slug: Penang Liberation."""
 
 from pathlib import Path
 import re
@@ -22,10 +22,21 @@ REQUIRED_FILES = [
     "assets/sprites/hero_ah_keong.png",
     "assets/sprites/hero_mei_ling.png",
     "assets/sprites/hero_anand.png",
-    "assets/sprites/durian_head.png",
+    "assets/sprites/pow_uncle.png",
     "assets/sprites/vehicle_trishaw.png",
     "assets/sprites/vehicle_wokmech.png",
+    "assets/sprites/durian_head.png",
+    "assets/sprites/prop_hawker_cart.png",
+    "assets/sprites/prop_trishaw_decor.png",
+    "assets/sprites/prop_durian_tree.png",
     "assets/sprites/enemy_mars_grunt.png",
+    "assets/sprites/enemy_ufo.png",
+    "assets/sprites/enemy_crab_mech.png",
+    "assets/sprites/enemy_shield_brute.png",
+    "assets/sprites/enemy_jetpack.png",
+    "assets/sprites/enemy_mortar_bug.png",
+    "assets/sprites/enemy_jelly.png",
+    "assets/sprites/enemy_drone.png",
     "assets/sprites/boss_kraken.png",
     "assets/sprites/boss_naga.png",
     "assets/sprites/boss_wafer.png",
@@ -43,64 +54,233 @@ REQUIRED_FILES = [
     "src/game.js",
 ]
 
+DECL_EXPORT_RE = re.compile(
+    r"(?:^|;)\s*export\s+(?:(?:async\s+)?function\s*\*?|const|let|var|class)\s+([A-Za-z0-9_$]+)",
+    re.MULTILINE,
+)
+DEFAULT_EXPORT_RE = re.compile(r"(?:^|;)\s*export\s+default\b", re.MULTILINE)
+BRACE_EXPORT_RE = re.compile(
+    r"(?:^|;)\s*export\s*\{([^}]*)\}\s*(?:from\s*['\"]([^'\"]+)['\"])?",
+    re.MULTILINE,
+)
+STAR_EXPORT_RE = re.compile(
+    r"(?:^|;)\s*export\s*\*\s*(?:as\s+([A-Za-z0-9_$]+)\s+)?from\s*['\"]([^'\"]+)['\"]",
+    re.MULTILINE,
+)
+IMPORT_RE = re.compile(
+    r"(?:^|;)\s*import\s+(?:(?P<clause>[^;'\"]*?)\s+from\s+)?['\"](?P<spec>[^'\"]+)['\"]",
+    re.MULTILINE,
+)
+
 
 def strip_query(ref: str) -> str:
     return ref.split("?", 1)[0].split("#", 1)[0]
 
 
+def strip_js_comments(text: str) -> str:
+    out = []
+    i = 0
+    n = len(text)
+    quote = None
+    while i < n:
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                while i < n and text[i] != "\n":
+                    i += 1
+                continue
+            if nxt == "*":
+                i += 2
+                while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_export_specifiers(blob: str) -> list[tuple[str, str]]:
+    pairs = []
+    for raw in blob.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        parts = re.split(r"\s+as\s+", item, maxsplit=1)
+        if len(parts) == 2:
+            pairs.append((parts[0].strip(), parts[1].strip()))
+        else:
+            pairs.append((item, item))
+    return pairs
+
+
+def parse_import_symbols(clause: str | None) -> list[str]:
+    if not clause:
+        return []
+    syms = []
+    brace_match = re.search(r"\{([^}]*)\}", clause)
+    if brace_match:
+        for raw in brace_match.group(1).split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            local = re.split(r"\s+as\s+", item, maxsplit=1)[0].strip()
+            if local:
+                syms.append(local)
+        prefix = clause[: brace_match.start()].replace(",", " ").strip()
+        if prefix and not prefix.startswith("*"):
+            syms.append("default")
+        return syms
+    cleaned = clause.strip()
+    if cleaned and not cleaned.startswith("*"):
+        default_part = cleaned.split(",", 1)[0].strip()
+        if default_part:
+            syms.append("default")
+    return syms
+
+
+def is_external_specifier(spec: str) -> bool:
+    return spec.startswith(("http://", "https://", "data:"))
+
+
+def format_rel(path: Path) -> str:
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def validate_module_ref(
+    src_file: Path,
+    spec: str,
+    required_syms: list[str],
+    exports_map: dict[Path, set[str]],
+    errors: list[str],
+) -> None:
+    rel_src = format_rel(src_file)
+    if not is_external_specifier(spec) and ("?" in spec or "#" in spec):
+        errors.append(
+            f"{rel_src}: disallowed query or fragment in ES module specifier '{spec}'"
+        )
+    if not spec.startswith("."):
+        return
+    clean_spec = strip_query(spec)
+    if not clean_spec.endswith(".js"):
+        errors.append(f"{rel_src}: relative ES module specifier '{spec}' must end with '.js'")
+        return
+    target = (src_file.parent / clean_spec).resolve()
+    if not target.is_file():
+        errors.append(f"{rel_src}: broken module reference '{spec}'")
+        return
+    target_exports = exports_map.get(target, set())
+    for sym in required_syms:
+        if sym not in target_exports:
+            errors.append(
+                f"{rel_src}: symbol '{sym}' not exported by {format_rel(target)}"
+            )
+
+
 def main() -> int:
     errors = []
 
-    # 1. Required repository files
     for rel in REQUIRED_FILES:
         p = ROOT / rel
         if not p.is_file() or p.stat().st_size == 0:
             errors.append(f"Missing or empty required file: {rel}")
 
-    # 2. Check local asset references in index.html
     index_path = ROOT / "index.html"
     if index_path.is_file():
         html = index_path.read_text(encoding="utf-8")
         for ref in re.findall(r'(?:src|href)=["\'](\./[^"\']+)["\']', html):
+            if ref.startswith("./src/game.js") and ("?" in ref or "#" in ref):
+                errors.append(
+                    f"index.html: './src/game.js' must not contain query or fragment: {ref}"
+                )
+            elif "?v=" in ref:
+                errors.append(f"index.html: disallowed '?v=' query string in '{ref}'")
             target = (ROOT / strip_query(ref)).resolve()
             if not target.is_file():
                 errors.append(f"Broken reference in index.html: {ref}")
 
-    # 3. Check relative ES module imports & named export matching across src/*.js
-    js_files = sorted((ROOT / "src").glob("*.js"))
-    exports_map = {}
-    for jf in js_files:
-        text = jf.read_text(encoding="utf-8")
-        exported = set(
-            re.findall(r"export\s+(?:function|const|let|class)\s+([A-Za-z0-9_$]+)", text)
-        )
-        exports_map[jf.resolve()] = exported
+    js_files = sorted((ROOT / "src").rglob("*.js"))
+    stripped_texts: dict[Path, str] = {}
+    exports_map: dict[Path, set[str]] = {}
+    star_reexports: dict[Path, list[Path]] = {}
+    module_refs: list[tuple[Path, str, list[str]]] = []
 
-    import_re = re.compile(
-        r"import\s+(?:\{([^}]+)\}\s+from\s+)?['\"](\.[^'\"]+)['\"]", re.MULTILINE
-    )
     for jf in js_files:
-        text = jf.read_text(encoding="utf-8")
-        for names_blob, rel_mod in import_re.findall(text):
-            target = (jf.parent / strip_query(rel_mod)).resolve()
-            if not target.is_file():
-                errors.append(f"{jf.name}: broken import '{rel_mod}'")
-                continue
-            if names_blob:
-                target_exports = exports_map.get(target, set())
-                for raw_sym in names_blob.split(","):
-                    sym = raw_sym.strip().split(" as ")[0].strip()
-                    if sym and sym not in target_exports:
-                        errors.append(
-                            f"{jf.name}: imported symbol '{sym}' not exported by {target.name}"
-                        )
+        resolved_jf = jf.resolve()
+        text = strip_js_comments(jf.read_text(encoding="utf-8"))
+        stripped_texts[resolved_jf] = text
+
+        exported = set(DECL_EXPORT_RE.findall(text))
+        if DEFAULT_EXPORT_RE.search(text):
+            exported.add("default")
+
+        for blob, from_spec in BRACE_EXPORT_RE.findall(text):
+            pairs = parse_export_specifiers(blob)
+            for _, exported_name in pairs:
+                exported.add(exported_name)
+            if from_spec:
+                local_syms = [local_name for local_name, _ in pairs]
+                module_refs.append((resolved_jf, from_spec, local_syms))
+
+        for ns_alias, from_spec in STAR_EXPORT_RE.findall(text):
+            if ns_alias:
+                exported.add(ns_alias)
+            elif from_spec.startswith("."):
+                target = (resolved_jf.parent / strip_query(from_spec)).resolve()
+                star_reexports.setdefault(resolved_jf, []).append(target)
+            module_refs.append((resolved_jf, from_spec, []))
+
+        for match in IMPORT_RE.finditer(text):
+            spec = match.group("spec")
+            syms = parse_import_symbols(match.group("clause"))
+            module_refs.append((resolved_jf, spec, syms))
+
+        exports_map[resolved_jf] = exported
+
+    for _ in range(len(js_files)):
+        changed = False
+        for jf, targets in star_reexports.items():
+            for target in targets:
+                propagated = exports_map.get(target, set()) - {"default"}
+                before = len(exports_map[jf])
+                exports_map[jf].update(propagated)
+                if len(exports_map[jf]) != before:
+                    changed = True
+        if not changed:
+            break
+
+    for src_file, spec, syms in module_refs:
+        validate_module_ref(src_file, spec, syms, exports_map, errors)
 
     if errors:
         for err in errors:
             print(f"[FAIL] {err}", file=sys.stderr)
         return 1
 
-    print(f"[OK] Verified {len(REQUIRED_FILES)} files and {len(js_files)} ES modules.")
+    print(
+        f"[OK] Verified {len(REQUIRED_FILES)} files and {len(js_files)} ES modules recursively across src/**/*.js."
+    )
     return 0
 
 

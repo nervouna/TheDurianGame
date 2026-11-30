@@ -23,7 +23,8 @@ jobs:
 
       - name: Check ES module syntax
         run: |
-          for f in src/*.js scripts/*.mjs; do
+          find src -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+          for f in scripts/*.mjs; do
             node --check "$f"
           done
 

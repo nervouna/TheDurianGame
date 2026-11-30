@@ -1,7 +1,7 @@
 // SNK Neo-Geo Arcade Menus, Tactical Penang Map, Kopitiam Shop, Perk Draft, Codex & HUD Renderer
 // Uses 100% crisp custom pixel icons (Star, Trophy, Heart, Durian) so zero missing-glyph boxes ever appear!
-import { pxRect, drawHero, drawDurianBall, drawPOWUncle, drawUncleShopkeeper } from './sprites.js?v=5';
-import { DURIAN_ORDER, DURIAN_VARIETIES, CAMPAIGN_STAGES } from './world.js?v=5';
+import { pxRect, drawHero, drawDurianBall, drawPOWUncle, drawUncleShopkeeper } from './sprites.js';
+import { DURIAN_ORDER, DURIAN_VARIETIES, CAMPAIGN_STAGES } from './world.js';
 import {
   HEROES,
   DIFFICULTIES,
@@ -10,7 +10,7 @@ import {
   ACHIEVEMENTS,
   CODEX_ENTRIES,
   getUpgradeCost
-} from './progression.js?v=5';
+} from './progression.js';
 
 const W = 512;
 const H = 288;

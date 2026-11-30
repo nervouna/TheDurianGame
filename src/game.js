@@ -1,5 +1,5 @@
-import { sfx } from './audio.js?v=5';
-import { initHDAssets } from './assets.js?v=5';
+import { sfx } from './audio.js';
+import { initHDAssets } from './assets.js';
 import {
   pxRect,
   getArtCache,
@@ -13,7 +13,7 @@ import {
   drawPOWUncle,
   drawEnemy,
   drawProp
-} from './sprites.js?v=5';
+} from './sprites.js';
 import {
   DURIAN_ORDER,
   DURIAN_VARIETIES,
@@ -22,7 +22,7 @@ import {
   buildCampaignStage,
   buildEndlessArena,
   buildBossRushArena
-} from './world.js?v=5';
+} from './world.js';
 import {
   HEROES,
   DIFFICULTIES,
@@ -35,8 +35,8 @@ import {
   writeSaveData,
   getUpgradeCost,
   unlockAchievement
-} from './progression.js?v=5';
-import { drawHUD, drawOverlay } from './ui.js?v=5';
+} from './progression.js';
+import { drawHUD, drawOverlay } from './ui.js';
 
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');

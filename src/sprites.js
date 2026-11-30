@@ -8,13 +8,13 @@ import {
   bakeExplosionFrames,
   bakeSpecialExplosionSets,
   bakeDebrisSprites
-} from './pixel_engine.js?v=5';
+} from './pixel_engine.js';
 import {
   renderPenangParallax,
   renderStagePlatforms,
   renderPenangGroundAndForeground
-} from './art_penang.js?v=5';
-import { hdAssets } from './assets.js?v=5';
+} from './art_penang.js';
+import { hdAssets } from './assets.js';
 
 export function pxRect(ctx, x, y, w, h, color) {
   ctx.fillStyle = color;
