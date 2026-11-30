@@ -50,6 +50,10 @@ function buildUIState() {
     runPerks: G.runPerks,
     perkDraftChoices: G.perkDraftChoices,
     bossRef: G.bossRef,
+    bossIntro: G.bossIntro,
+    bossFinisher: G.bossFinisher,
+    letterbox: G.letterbox,
+    cameraZoom: G.cameraZoom,
     bossTitle: G.bossTitle,
     bannerText: G.bannerText,
     bannerTimer: G.bannerTimer,
@@ -83,6 +87,103 @@ function drawPickups(ctx) {
       ctx.font = 'bold 9px monospace';
       ctx.fillText(v.badge, pk.x - 3, py + 2);
     }
+  }
+}
+
+function drawBossTelegraph(ctx, e, time) {
+  const tele = e.telegraph;
+  if (!tele || tele.timer <= 0) return;
+
+  const progress = Math.max(0, Math.min(1, 1 - tele.timer / Math.max(0.01, tele.maxTimer)));
+  const urgent = tele.timer <= 0.26;
+  const blink = Math.floor(time * 24) % 2 === 0;
+  const mainCol = urgent && blink ? '#ffffff' : tele.color || '#ff0054';
+
+  if (tele.kind === 'laser_sweep') {
+    const baseAngle = Math.atan2(tele.y2 - tele.y1, tele.x2 - tele.x1);
+    const beamCount = Math.max(1, tele.beamCount || 1);
+    const len = 300;
+
+    ctx.save();
+    for (let k = 0; k < beamCount; k++) {
+      const a = baseAngle + (k - (beamCount - 1) / 2) * 0.24;
+      const ex = tele.x1 + Math.cos(a) * len;
+      const ey = tele.y1 + Math.sin(a) * len;
+
+      ctx.strokeStyle = 'rgba(255, 0, 84, 0.28)';
+      ctx.lineWidth = Math.max(3, 10 - 6 * progress);
+      ctx.beginPath();
+      ctx.moveTo(tele.x1, tele.y1);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      ctx.strokeStyle = mainCol;
+      ctx.lineWidth = urgent ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(tele.x1, tele.y1);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+
+    const orbR = Math.round(4 + progress * 5);
+    pxRect(ctx, tele.x1 - orbR, tele.y1 - orbR, orbR * 2, orbR * 2, mainCol);
+    pxRect(ctx, tele.x1 - 2, tele.y1 - 2, 4, 4, '#ffffff');
+    ctx.restore();
+    return;
+  }
+
+  if (tele.kind === 'dive_lane') {
+    const dx = tele.x2 - tele.x1;
+    const dy = tele.y2 - tele.y1;
+    const len = Math.max(24, Math.hypot(dx, dy));
+    const angle = Math.atan2(dy, dx);
+
+    ctx.save();
+    ctx.translate(Math.round(tele.x1), Math.round(tele.y1));
+    ctx.rotate(angle);
+
+    ctx.fillStyle = urgent && blink ? 'rgba(255, 190, 11, 0.34)' : 'rgba(255, 0, 84, 0.22)';
+    ctx.fillRect(0, -10, len, 20);
+    ctx.fillStyle = mainCol;
+    ctx.fillRect(0, -10, len, 2);
+    ctx.fillRect(0, 8, len, 2);
+
+    const shift = (time * 160) % 24;
+    ctx.fillStyle = '#ffffff';
+    for (let cx = shift; cx < len - 10; cx += 24) {
+      ctx.fillRect(cx, -5, 4, 2);
+      ctx.fillRect(cx + 3, -3, 4, 2);
+      ctx.fillRect(cx + 5, -1, 4, 2);
+      ctx.fillRect(cx + 3, 1, 4, 2);
+      ctx.fillRect(cx, 3, 4, 2);
+    }
+
+    pxRect(ctx, len - 6, -12, 8, 24, mainCol);
+    ctx.restore();
+    return;
+  }
+
+  if (tele.kind === 'mortar_reticle') {
+    const tx = Math.round(tele.targetX);
+    const ty = GROUND_Y;
+    const steps = 10;
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const ax = tele.x1 + (tx - tele.x1) * t;
+      const ay = tele.y1 + (ty - tele.y1) * t - Math.sin(t * Math.PI) * 58;
+      if ((s + Math.floor(time * 14)) % 2 === 0) {
+        pxRect(ctx, ax - 1, ay - 1, 3, 3, mainCol);
+      }
+    }
+
+    const ringR = Math.max(5, Math.round(18 * (1 - progress * 0.68)));
+    pxRect(ctx, tx - 18, ty - 4, 36, 5, 'rgba(255, 0, 84, 0.45)');
+    pxRect(ctx, tx - 18, ty - 10, 4, 10, mainCol);
+    pxRect(ctx, tx + 14, ty - 10, 4, 10, mainCol);
+    pxRect(ctx, tx - ringR, ty - 3, ringR * 2, 2, '#ffffff');
+    pxRect(ctx, tx - 2, ty - 24 - Math.round(Math.sin(time * 18) * 2), 4, 8, '#140f1d');
+    pxRect(ctx, tx - 1, ty - 23 - Math.round(Math.sin(time * 18) * 2), 2, 5, mainCol);
+    pxRect(ctx, tx - 1, ty - 15 - Math.round(Math.sin(time * 18) * 2), 2, 2, '#ffffff');
   }
 }
 
@@ -122,6 +223,12 @@ function drawWorldEntities(ctx, art) {
   }
 
   drawPickups(ctx);
+
+  for (const e of G.enemies) {
+    if (e.telegraph) {
+      drawBossTelegraph(ctx, e, G.time);
+    }
+  }
 
   for (const e of G.enemies) {
     drawEnemy(ctx, e, G.time);
@@ -256,6 +363,15 @@ export function renderScene(
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.scale(canvasWidth / W, canvasHeight / H);
+
+  const zoom = Number.isFinite(G.cameraZoom) ? Math.max(1, G.cameraZoom) : 1;
+  if (zoom > 1.0005) {
+    const fx = Number.isFinite(G.cameraFocusX) ? Math.max(0, Math.min(W, G.cameraFocusX)) : W * 0.5;
+    const fy = Number.isFinite(G.cameraFocusY) ? Math.max(0, Math.min(H, G.cameraFocusY)) : H * 0.5;
+    ctx.translate(fx, fy);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-fx, -fy);
+  }
 
   if (G.shakeTime > 0) {
     const sx = (Math.random() - 0.5) * G.shakeMag * 2;

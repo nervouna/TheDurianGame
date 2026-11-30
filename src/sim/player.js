@@ -48,6 +48,7 @@ import {
   checkEndlessWaveClear,
   updateEnemies
 } from './enemies.js';
+import { updateBossIntro, updateBossFinisher } from './bosses.js';
 import { openKopitiamShop, loadEndlessWave } from './menus.js';
 
 export function createHeroEntity(heroId, x, playerIndex = 0) {
@@ -301,18 +302,20 @@ export function updateSinglePlayer(p, f, dt) {
   updateHeroAnim(p, f, dt);
 }
 
-export function updatePlaying(dt) {
-  if (G.bannerTimer > 0) G.bannerTimer -= dt;
+export function updatePlaying(dt, rawDt = dt) {
+  if (G.bannerTimer > 0) G.bannerTimer -= rawDt;
   if (G.comboTimer > 0) {
     G.comboTimer -= dt;
     if (G.comboTimer <= 0) G.combo = 0;
   }
 
+  updateBossIntro(rawDt);
+
   updateSinglePlayer(G.hero, G.flail, dt);
   if (G.coopHero) updateSinglePlayer(G.coopHero, G.coopFlail, dt);
 
   updateVehicles(dt);
-  updateCamera(dt);
+  updateCamera(rawDt);
   updateCampaignWaves();
 
   if (checkEndlessWaveClear(openKopitiamShop, loadEndlessWave)) {
@@ -325,4 +328,5 @@ export function updatePlaying(dt) {
   updatePickups(dt);
   updateEnemies(dt);
   updateBullets(dt);
+  updateBossFinisher(rawDt);
 }

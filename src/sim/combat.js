@@ -15,9 +15,28 @@ import {
 } from './props.js';
 import { ejectFromVehicle } from './vehicles.js';
 import { isBossType } from './enemies.js';
-import { checkBossPhaseTransition, handleBossVictory } from './bosses.js';
+import {
+  checkBossPhaseTransition,
+  damageBossParts,
+  getBossCoreDamageMult,
+  startBossFinisher
+} from './bosses.js';
 import { createVerletChain, resetVerletChain, stepVerletChain } from './verlet_chain.js';
 import { applyCableImpulse } from './cables.js';
+
+function circleHitsEnemyOrPart(e, cx, cy, cr, bodyScale = 0.45) {
+  if (Math.hypot(e.x - cx, (e.y - e.h * 0.5) - cy) < cr + e.w * bodyScale) {
+    return true;
+  }
+  if (Array.isArray(e.parts)) {
+    for (const pt of e.parts) {
+      if (!pt.broken && Math.hypot(e.x + pt.ox - cx, e.y + pt.oy - cy) < cr + pt.r + 4) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export function getBaseDamageBonus() {
   return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
@@ -40,11 +59,16 @@ export function triggerThermobaricCombo(gx, gy, baseRadius) {
   triggerAchievement('thermobaric');
 
   for (const e of G.enemies) {
-    const d = Math.hypot(e.x - gx, (e.y - e.h * 0.5) - gy);
-    if (d < r + e.w * 0.45) {
+    if (e.hp <= 0) continue;
+    if (circleHitsEnemyOrPart(e, gx, gy, r, 0.45)) {
       e.burnTimer = 4.0;
       e.poisonTimer = 4.0;
-      damageEnemy(e, dmg, Math.sign(e.x - gx) || 1, true);
+      damageEnemy(e, dmg, Math.sign(e.x - gx) || 1, true, {
+        hitX: gx,
+        hitY: gy,
+        hitRadius: r,
+        isBlast: true
+      });
     }
   }
 }
@@ -183,15 +207,20 @@ export function triggerExplosion(x, y, radius = 68, damage = 65) {
   addPopup(x, y - 34, 'KABOOM!!', '#ff9f1c', 1.2);
 
   for (const e of G.enemies) {
-    const dist = Math.hypot(e.x - x, (e.y - e.h * 0.5) - (y - 14));
-    if (dist < radius + e.w * 0.4) {
+    if (e.hp <= 0) continue;
+    if (circleHitsEnemyOrPart(e, x, y - 14, radius, 0.4)) {
       if (e.shieldHp > 0) e.shieldHp = 0;
-      damageEnemy(e, damage, Math.sign(e.x - x) || 1, true);
+      damageEnemy(e, damage, Math.sign(e.x - x) || 1, true, {
+        hitX: x,
+        hitY: y - 14,
+        hitRadius: radius,
+        isBlast: true
+      });
     }
   }
 }
 
-export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
+export function damageEnemy(e, dmg, knockDir = 1, isBlast = false, hitCtx = null) {
   if (e.hp <= 0) return;
 
   if (e.freezeTimer > 0 && dmg >= 26 && !isBlast) {
@@ -199,7 +228,15 @@ export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
     triggerCryoShatter(e);
   }
 
-  e.hp -= dmg;
+  let actualDmg = isBossType(e.type) ? dmg * getBossCoreDamageMult(e) : dmg;
+  if (isBossType(e.type) && Array.isArray(e.parts) && hitCtx) {
+    const partResult = damageBossParts(e, actualDmg, hitCtx);
+    if (partResult.hitAny) {
+      actualDmg = Math.max(1, Math.round(actualDmg * 0.75)) + partResult.breakBonusDmg;
+    }
+  }
+
+  e.hp -= actualDmg;
   e.hitFlash = 0.11;
   addCombo(1);
 
@@ -225,18 +262,8 @@ export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
       if (rng() < 0.22) spawnPickup(e.x, e.y, 'pulp');
     }
 
-    if (isBossType(e.type) && G.mode !== 'endless') {
-      handleBossVictory(e);
-    } else if (isBossType(e.type) && G.mode === 'endless') {
-      sfx.explosion(true);
-      addShake(11, 0.6);
-      addChromaPulse(1.0);
-      spawnSNKExplosion(e.x, e.y, 8, 42, 1.35);
-      spawnShockwave(e.x, e.y - 24, 190, 0.58, '#ffbe0b', 1.0);
-      G.save.stars += 2;
-      G.runStarsEarned += 2;
-      writeSaveData(G.save);
-      spawnPickup(e.x, GROUND_Y, 'mangosteen');
+    if (isBossType(e.type)) {
+      startBossFinisher(e);
     } else if (e.type === 'crab_mech' || e.type === 'ufo' || e.type === 'sniper_drone') {
       sfx.explosion(e.type === 'crab_mech');
       spawnSNKExplosion(e.x, e.y - e.h * 0.5, e.type === 'crab_mech' ? 4 : 2, 18, 1.05);
@@ -259,12 +286,12 @@ export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
       }
     }
   } else if (!isBlast) {
-    addPopup(e.x + (rng() - 0.5) * 10, e.y - e.h - 4, `-${Math.round(dmg)}`, '#ffffff');
+    addPopup(e.x + (rng() - 0.5) * 10, e.y - e.h - 4, `-${Math.round(actualDmg)}`, '#ffffff');
   }
 }
 
 export function hurtPlayer(p, rawDmg) {
-  if (!p || p.invuln > 0 || G.state !== 'playing') return;
+  if (!p || p.invuln > 0 || G.state !== 'playing' || G.bossFinisher) return;
   const diff = DIFFICULTIES[G.difficultyIdx] || DIFFICULTIES[1];
   const scaledDmg = Math.max(4, Math.round(rawDmg * diff.dmgMult));
 
@@ -543,9 +570,7 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
 
   for (const e of G.enemies) {
     if (e.hp <= 0 || f.hitSet.has(e)) continue;
-    const ex = e.x;
-    const ey = e.y - e.h * 0.5;
-    if (Math.hypot(ex - f.x, ey - f.y) < hitR + e.w * 0.46) {
+    if (circleHitsEnemyOrPart(e, f.x, f.y, hitR, 0.46)) {
       f.hitSet.add(e);
       const knockDir = f.x >= p.x ? 1 : -1;
 
@@ -582,7 +607,12 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
         }
       }
 
-      damageEnemy(e, baseDmg, knockDir, false);
+      damageEnemy(e, baseDmg, knockDir, false, {
+        hitX: f.x,
+        hitY: f.y,
+        hitRadius: hitR + 6,
+        isBlast: false
+      });
       spawnParticles(f.x, f.y, 10, [variety.pulpColor, variety.spikeColor, '#ffffff'], 40, 155, 280, 3);
 
       if (hasPerk('thorny_shrapnel') && isCrit) {
@@ -916,11 +946,16 @@ export function updateFriendlyProjectiles(dt) {
     if (fp.life > 0) {
       for (const e of G.enemies) {
         if (e.hp <= 0) continue;
-        if (Math.hypot(e.x - fp.x, (e.y - e.h * 0.5) - fp.y) < fp.r + e.w * 0.45) {
+        if (circleHitsEnemyOrPart(e, fp.x, fp.y, fp.r, 0.45)) {
           if (e.type === 'shield_brute' && e.shieldHp > 0 && (fp.vx * e.facing < 0)) {
             e.shieldHp -= fp.dmg * 0.6;
           } else {
-            damageEnemy(e, fp.dmg, Math.sign(fp.vx) || 1, false);
+            damageEnemy(e, fp.dmg, Math.sign(fp.vx) || 1, false, {
+              hitX: fp.x,
+              hitY: fp.y,
+              hitRadius: fp.r + 10,
+              isBlast: false
+            });
             if (fp.fire) spawnFirePool(e.x, GROUND_Y, 36);
           }
           spawnParticles(fp.x, fp.y, 4, [fp.color, '#ffffff'], 25, 90, 120, 2);
@@ -948,9 +983,15 @@ export function updateBombs(dt) {
 
     let hitSomething = bm.y >= GROUND_Y - 7;
     for (const e of G.enemies) {
-      if (Math.hypot(e.x - bm.x, (e.y - e.h * 0.5) - bm.y) < e.w * 0.5 + 10) {
+      if (e.hp <= 0) continue;
+      if (circleHitsEnemyOrPart(e, bm.x, bm.y, 10, 0.5)) {
         hitSomething = true;
-        damageEnemy(e, bm.kind === 'natural_durian' ? 75 : 32, Math.sign(bm.vx) || 1, false);
+        damageEnemy(e, bm.kind === 'natural_durian' ? 75 : 32, Math.sign(bm.vx) || 1, false, {
+          hitX: bm.x,
+          hitY: bm.y,
+          hitRadius: 20,
+          isBlast: false
+        });
         break;
       }
     }
@@ -1057,9 +1098,15 @@ export function updateBullets(dt) {
       }
     } else {
       for (const e of G.enemies) {
-        if (Math.hypot(b.x - e.x, b.y - (e.y - e.h * 0.5)) < b.r + e.w * 0.5) {
+        if (e.hp <= 0) continue;
+        if (circleHitsEnemyOrPart(e, b.x, b.y, b.r, 0.5)) {
           sfx.hitMeat(true);
-          damageEnemy(e, b.explosive ? 58 : 42, Math.sign(b.vx) || 1, false);
+          damageEnemy(e, b.explosive ? 58 : 42, Math.sign(b.vx) || 1, false, {
+            hitX: b.x,
+            hitY: b.y,
+            hitRadius: b.r + 10,
+            isBlast: false
+          });
           spawnSNKExplosion(b.x, b.y, b.explosive ? 2 : 1, 8, b.explosive ? 0.85 : 0.55);
           if (b.explosive) spawnFirePool(e.x, GROUND_Y, 44);
           G.bullets.splice(i, 1);

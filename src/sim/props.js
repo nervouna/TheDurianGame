@@ -207,6 +207,7 @@ export function damageStreetProp(pr, idx, dmg, attackerX) {
     addPopup(pr.x, pr.y - 38, '液氮寒潮爆发!! FREEZE ALL!', '#67e8f9');
     if (pr.drop) spawnPickup(pr.x, pr.y, pr.drop);
     for (const e of G.enemies) {
+      if (e.hp <= 0) continue;
       if (Math.hypot(e.x - pr.x, e.y - pr.y) < 125) {
         e.freezeTimer = 4.2;
         damageEnemy(e, 24, Math.sign(e.x - pr.x) || 1, true);

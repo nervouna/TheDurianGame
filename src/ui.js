@@ -1,6 +1,13 @@
 // SNK Neo-Geo Arcade Menus, Tactical Penang Map, Kopitiam Shop, Perk Draft, Codex & HUD Renderer
 // Uses 100% crisp custom pixel icons (Star, Trophy, Heart, Durian) so zero missing-glyph boxes ever appear!
-import { pxRect, drawHero, drawDurianBall, drawPOWUncle, drawUncleShopkeeper } from './sprites.js';
+import {
+  pxRect,
+  drawHero,
+  drawDurianBall,
+  drawPOWUncle,
+  drawUncleShopkeeper,
+  drawEnemy
+} from './sprites.js';
 import { DURIAN_ORDER, DURIAN_VARIETIES, CAMPAIGN_STAGES } from './world.js';
 import {
   HEROES,
@@ -156,7 +163,12 @@ export function drawHUD(ctx, gs) {
   }
 
   // 5. Colossal Boss HP Bar!
-  if (gs.bossRef && gs.bossRef.hp > 0 && gs.state === 'playing') {
+  if (
+    gs.bossRef &&
+    gs.bossRef.hp > 0 &&
+    gs.state === 'playing' &&
+    !(gs.bossIntro && gs.bossIntro.timer > 0)
+  ) {
     pxRect(ctx, 76, 265, 360, 16, 'rgba(16, 0, 43, 0.92)');
     const bRatio = Math.max(0, gs.bossRef.hp / gs.bossRef.maxHp);
     const barCol = bRatio < 0.35 ? '#ffbe0b' : '#f72585';
@@ -166,10 +178,18 @@ export function drawHUD(ctx, gs) {
     ctx.textAlign = 'center';
     ctx.fillText(gs.bossTitle || 'GIANT ALIEN OVERLORD', W / 2, 276);
     ctx.textAlign = 'left';
+
+    if (Array.isArray(gs.bossRef.parts) && gs.bossRef.parts.length > 0) {
+      gs.bossRef.parts.forEach((pt, idx) => {
+        const pipX = 82 + idx * 11;
+        pxRect(ctx, pipX, 258, 8, 5, '#140f1d');
+        pxRect(ctx, pipX + 1, 259, 6, 3, pt.broken ? '#495057' : '#00f5d4');
+      });
+    }
   }
 
   // 6. Stage / Wave Warning Banner
-  if (gs.bannerTimer > 0 && gs.state === 'playing') {
+  if (gs.bannerTimer > 0 && gs.state === 'playing' && !(gs.bossIntro && gs.bossIntro.timer > 0)) {
     const flash = Math.floor(time * 10) % 2 === 0 ? '#ffd166' : '#ffffff';
     pxRect(ctx, 66, 64, 380, 24, 'rgba(0, 0, 0, 0.82)');
     pxRect(ctx, 66, 64, 380, 2, '#e63946');
@@ -181,10 +201,159 @@ export function drawHUD(ctx, gs) {
     ctx.textAlign = 'left';
   }
 
-  // 7. Live Achievement Unlock / FX Preset Toast
+  // 7. Cinematic Letterbox Bars & Comic-Slash Boss Intro Banner!
+  drawLetterboxBars(ctx, gs);
+  drawBossIntroBanner(ctx, gs);
+
+  // 8. Live Achievement Unlock / FX Preset Toast
   if (gs.state === 'playing') {
     drawToast(ctx, gs);
   }
+}
+
+function drawLetterboxBars(ctx, gs) {
+  const lb = Number(gs.letterbox) || 0;
+  if (lb <= 0.01) return;
+  const barH = Math.round(24 * Math.max(0, Math.min(1, lb)));
+  if (barH <= 0) return;
+
+  const accent = gs.bossIntro?.accentColor || '#ffbe0b';
+  pxRect(ctx, 0, 0, W, barH, '#080610');
+  pxRect(ctx, 0, barH - 1, W, 1, accent);
+  pxRect(ctx, 0, H - barH, W, barH, '#080610');
+  pxRect(ctx, 0, H - barH, W, 1, accent);
+}
+
+function drawBossIntroBanner(ctx, gs) {
+  const intro = gs.bossIntro;
+  if (!intro || intro.timer <= 0 || gs.state !== 'playing') return;
+
+  const maxT = Math.max(0.1, intro.maxTimer || 2.0);
+  const elapsed = maxT - intro.timer;
+  const enterT = Math.min(1, elapsed / 0.24);
+  const exitT = intro.timer < 0.26 ? Math.max(0, intro.timer / 0.26) : 1;
+  const enterEase = 1 - Math.pow(1 - enterT, 3);
+  const exitEase = Math.pow(exitT, 2);
+  const slideShift = (1 - enterEase) * -W + (1 - exitEase) * W;
+
+  const accent = intro.accentColor || '#f72585';
+  const yTop = 90;
+  const yBot = 196;
+  const skew = 26;
+
+  ctx.save();
+  ctx.translate(Math.round(slideShift), 0);
+
+  // Bold diagonal comic-slash backdrop
+  ctx.fillStyle = 'rgba(12, 8, 24, 0.94)';
+  ctx.beginPath();
+  ctx.moveTo(-24, yTop);
+  ctx.lineTo(W + 24, yTop - 10);
+  ctx.lineTo(W + 24 - skew, yBot - 8);
+  ctx.lineTo(-24 - skew, yBot);
+  if (typeof ctx.closePath === 'function') ctx.closePath();
+  ctx.fill();
+
+  // Animated comic speedlines across the banner
+  for (let i = 0; i < 9; i++) {
+    const lx = ((gs.time * 460 + i * 79) % (W + 120)) - 90;
+    const ly = yTop + 12 + (i * 11) % 80;
+    const lw = 38 + (i % 3) * 26;
+    pxRect(ctx, lx, ly, lw, 2, i % 2 === 0 ? 'rgba(255,255,255,0.22)' : accent);
+  }
+
+  // Crisp top & bottom diagonal slash borders
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-24, yTop);
+  ctx.lineTo(W + 24, yTop - 10);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-24, yBot);
+  ctx.lineTo(W + 24, yBot - 10);
+  ctx.stroke();
+
+  // Animated Boss Portrait frame on right side of comic slash
+  const frameX = 352;
+  const frameY = 96;
+  ctx.fillStyle = 'rgba(24, 16, 46, 0.96)';
+  ctx.beginPath();
+  ctx.moveTo(frameX + 18, frameY);
+  ctx.lineTo(frameX + 138, frameY);
+  ctx.lineTo(frameX + 122, frameY + 94);
+  ctx.lineTo(frameX + 2, frameY + 94);
+  if (typeof ctx.closePath === 'function') ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const portraitScale = intro.bossType === 'boss_emperor' ? 0.72 : 0.76;
+  const portraitY = intro.bossType === 'boss_leviathan' ? 174 : 168;
+  ctx.save();
+  if (typeof ctx.clip === 'function') {
+    ctx.clip();
+  }
+  ctx.translate(422, portraitY);
+  ctx.scale(portraitScale, portraitScale);
+  drawEnemy(
+    ctx,
+    {
+      type: intro.bossType,
+      x: 0,
+      y: 0,
+      w: 96,
+      h: 72,
+      hp: 100,
+      maxHp: 100,
+      facing: -1,
+      hitFlash: elapsed < 0.14 ? 0.1 : 0,
+      poisonTimer: 0,
+      freezeTimer: 0,
+      seed: 1.5,
+      parts: null
+    },
+    gs.time
+  );
+  ctx.restore();
+
+  // Comic warning strip & bold codename typography
+  const warnFlash = Math.floor(gs.time * 18) % 2 === 0;
+  pxRect(ctx, 26, yTop + 10, 294, 15, warnFlash ? '#e63946' : '#ffd166');
+  ctx.fillStyle = warnFlash ? '#ffffff' : '#140f1d';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText('/// WARNING!! GIANT BOSS APPROACHING ///', 34, yTop + 21);
+
+  ctx.font = 'bold 16px "Noto Sans SC", monospace';
+  ctx.fillStyle = '#140f1d';
+  ctx.fillText(intro.name || 'ALIEN OVERLORD', 28, yTop + 48);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(intro.name || 'ALIEN OVERLORD', 26, yTop + 46);
+
+  pxRect(ctx, 26, yTop + 56, 306, 18, 'rgba(0, 0, 0, 0.55)');
+  pxRect(ctx, 26, yTop + 56, 4, 18, accent);
+  ctx.fillStyle = '#caf0f8';
+  ctx.font = 'bold 9px "Noto Sans SC", monospace';
+  ctx.fillText(intro.subtitle || 'PENANG SECTOR THREAT', 36, yTop + 68);
+
+  const partCount = Array.isArray(gs.bossRef?.parts) ? gs.bossRef.parts.length : 0;
+  if (partCount > 0) {
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText(`BREAKABLE SUB-PARTS: ${partCount}  |  TARGET WEAKPOINTS!`, 28, yTop + 88);
+  }
+
+  if (elapsed < 0.14) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${(1 - elapsed / 0.14) * 0.48})`;
+    ctx.fillRect(0, yTop - 12, W, yBot - yTop + 20);
+  }
+
+  ctx.restore();
 }
 
 function drawToast(ctx, gs) {

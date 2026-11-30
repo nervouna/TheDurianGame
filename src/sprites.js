@@ -1761,6 +1761,75 @@ export function drawPOWUncle(ctx, pow, time) {
   ctx.restore();
 }
 
+function drawBossPartCore(ctx, pt, time) {
+  const pulse = Math.floor(time * 10 + pt.ox) % 2 === 0;
+  const flash = pt.hitFlash > 0;
+  const x = Math.round(pt.ox);
+  const y = Math.round(pt.oy);
+
+  if (pt.broken) {
+    pxRect(ctx, x - 7, y - 7, 14, 14, '#140f1d');
+    pxRect(ctx, x - 5, y - 5, 10, 10, '#2b2d42');
+    pxRect(ctx, x - 3, y - 2, 6, 4, '#140f1d');
+    if (Math.floor(time * 18 + pt.ox) % 3 === 0) {
+      pxRect(ctx, x - 1, y - 4, 3, 3, '#ff9f1c');
+      pxRect(ctx, x + 2, y + 1, 2, 2, '#ff0054');
+    }
+    return;
+  }
+
+  if (pt.id === 'left_cannon' || pt.id === 'right_cannon') {
+    pxRect(ctx, x - 9, y - 8, 18, 16, '#140f1d');
+    pxRect(ctx, x - 7, y - 6, 14, 12, flash ? '#ffffff' : '#5a189a');
+    pxRect(ctx, x - 5, y - 4, 10, 4, flash ? '#ffffff' : '#f72585');
+    pxRect(ctx, x - 4, y + 4, 8, 6, '#140f1d');
+    pxRect(ctx, x - 3, y + 5, 6, 4, pulse ? '#70e000' : '#00f5d4');
+  } else if (pt.id === 'jade_horn') {
+    pxRect(ctx, x - 6, y - 12, 12, 22, '#140f1d');
+    pxRect(ctx, x - 4, y - 10, 8, 18, flash ? '#ffffff' : '#2d6a4f');
+    pxRect(ctx, x - 2, y - 14, 4, 6, '#ffd166');
+    pxRect(ctx, x - 3, y - 6, 6, 8, pulse ? '#a3e635' : '#52b788');
+  } else if (pt.id === 'top_pod' || pt.id === 'bot_pod') {
+    pxRect(ctx, x - 8, y - 8, 16, 16, '#140f1d');
+    pxRect(ctx, x - 6, y - 6, 12, 12, flash ? '#ffffff' : '#1b263b');
+    pxRect(ctx, x - 7, y - 1, 5, 4, pulse ? '#00f5d4' : '#f72585');
+    pxRect(ctx, x + 1, y - 4, 4, 8, '#ffbe0b');
+  } else if (pt.id === 'mortar_deck') {
+    pxRect(ctx, x - 12, y - 7, 24, 14, '#140f1d');
+    pxRect(ctx, x - 10, y - 5, 20, 10, flash ? '#ffffff' : '#457b9d');
+    pxRect(ctx, x - 7, y - 13, 5, 8, '#140f1d');
+    pxRect(ctx, x - 6, y - 12, 3, 6, '#adb5bd');
+    pxRect(ctx, x + 2, y - 13, 5, 8, '#140f1d');
+    pxRect(ctx, x + 3, y - 12, 3, 6, '#adb5bd');
+    pxRect(ctx, x - 8, y + 1, 16, 3, pulse ? '#fb5607' : '#ffbe0b');
+  } else {
+    pxRect(ctx, x - 10, y - 9, 20, 18, '#140f1d');
+    pxRect(ctx, x - 8, y - 7, 16, 14, flash ? '#ffffff' : '#7b2cbf');
+    pxRect(ctx, x - 6, y - 11, 4, 5, '#fde047');
+    pxRect(ctx, x + 2, y - 11, 4, 5, '#fde047');
+    pxRect(ctx, x - 4, y - 3, 8, 6, pulse ? '#ff0054' : '#ffbe0b');
+  }
+
+  if (pt.hp < pt.maxHp) {
+    const ratio = Math.max(0, Math.min(1, pt.hp / pt.maxHp));
+    const barY = y - pt.r - 4;
+    pxRect(ctx, x - 11, barY, 22, 4, '#140f1d');
+    pxRect(ctx, x - 10, barY + 1, Math.round(20 * ratio), 2, ratio < 0.4 ? '#ff0054' : '#ffbe0b');
+  }
+}
+
+function drawBossParts(ctx, e, time) {
+  if (!e || !Array.isArray(e.parts) || e.parts.length === 0) return;
+  if (e.type === 'boss_emperor' && e.coreExposed) {
+    const pulse = Math.floor(time * 14) % 2 === 0;
+    pxRect(ctx, -9, -46, 18, 18, 'rgba(255, 0, 84, 0.38)');
+    pxRect(ctx, -5, -42, 10, 10, pulse ? '#ffffff' : '#ffbe0b');
+  }
+  for (const pt of e.parts) {
+    drawBossPartCore(ctx, pt, time);
+  }
+}
+
 export function drawEnemy(ctx, e, time) {
   const hdMap = {
     mars_grunt: 'enemy_mars_grunt',
@@ -1779,9 +1848,12 @@ export function drawEnemy(ctx, e, time) {
   };
   const hdEntry = hdAssets.sprites[hdMap[e.type]];
 
+  const rattleX = e.dying ? Math.round(Math.sin(time * 95) * 3) : 0;
+  const rattleY = e.dying ? Math.round(Math.cos(time * 82) * 2) : 0;
+
   if (hdEntry && hdEntry.normal) {
     ctx.save();
-    ctx.translate(Math.round(e.x), Math.round(e.y));
+    ctx.translate(Math.round(e.x) + rattleX, Math.round(e.y) + rattleY);
 
     const poisoned = e.poisonTimer > 0;
     const frozen = e.freezeTimer > 0;
@@ -1865,13 +1937,14 @@ export function drawEnemy(ctx, e, time) {
       ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
     }
 
+    drawBossParts(ctx, e, time);
     ctx.restore();
     return;
   }
 
   const art = getArtCache();
   ctx.save();
-  ctx.translate(Math.round(e.x), Math.round(e.y));
+  ctx.translate(Math.round(e.x) + rattleX, Math.round(e.y) + rattleY);
 
   const poisoned = e.poisonTimer > 0;
   const frozen = e.freezeTimer > 0;
@@ -2087,6 +2160,7 @@ export function drawEnemy(ctx, e, time) {
     ctx.fillRect(-iw / 2 + 2, -ih + 2, iw - 4, 2);
   }
 
+  drawBossParts(ctx, e, time);
   ctx.restore();
 }
 

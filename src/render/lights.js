@@ -295,6 +295,16 @@ export function collectFrameLights(state = G) {
     const pulse = 0.95 + 0.18 * Math.sin(time * 6.0);
     const flashBoost = finiteOr(boss.hitFlash, 0) > 0 ? 0.35 : 0;
     pushLight(candidates, camX, boss.x, coreY, coreColor, 0.24, pulse + flashBoost, 95);
+
+    if (boss.telegraph && finiteOr(boss.telegraph.timer, 0) > 0) {
+      const tele = boss.telegraph;
+      const tCol = hexToRgb01(tele.color, [1.0, 0.24, 0.45]);
+      const charge = 0.75 + 0.55 * (1 - finiteOr(tele.timer, 0) / Math.max(0.01, finiteOr(tele.maxTimer, 1)));
+      pushLight(candidates, camX, tele.x1, tele.y1, tCol, 0.16, charge, 92);
+      if (tele.kind === 'mortar_reticle') {
+        pushLight(candidates, camX, tele.targetX, finiteOr(tele.targetY, GROUND_LINE_Y) - 6, tCol, 0.14, charge, 90);
+      }
+    }
   }
 
   if (Array.isArray(state.lightningArcs)) {
@@ -514,15 +524,22 @@ export function collectFrameLights(state = G) {
     candidates.sort((a, b) => (b.priority - a.priority) || (a.centerDist - b.centerDist));
   }
 
+  const zoom = Math.max(1, finiteOr(state.cameraZoom, 1));
+  const fu = clamp(finiteOr(state.cameraFocusX, W * 0.5), 0, W) / W;
+  const fv = clamp(finiteOr(state.cameraFocusY, H * 0.5), 0, H) / H;
+
   const count = Math.min(candidates.length, MAX_LIGHTS);
   for (let i = 0; i < count; i++) {
     const light = candidates[i];
-    positions[i * 2] = light.u;
-    positions[i * 2 + 1] = light.v;
+    const u = zoom > 1.0005 ? fu + (light.u - fu) * zoom : light.u;
+    const v = zoom > 1.0005 ? fv + (light.v - fv) * zoom : light.v;
+    const rUV = zoom > 1.0005 ? clamp(light.radiusUV * zoom, 0.01, 0.5) : light.radiusUV;
+    positions[i * 2] = u;
+    positions[i * 2 + 1] = v;
     colors[i * 3] = light.r;
     colors[i * 3 + 1] = light.g;
     colors[i * 3 + 2] = light.b;
-    params[i * 2] = light.radiusUV;
+    params[i * 2] = rUV;
     params[i * 2 + 1] = light.intensity;
   }
 
@@ -605,12 +622,16 @@ export function collectFrameShockwaves(state = G) {
     candidates.sort((a, b) => b.priority - a.priority);
   }
 
+  const zoom = Math.max(1, finiteOr(state.cameraZoom, 1));
+  const fu = clamp(finiteOr(state.cameraFocusX, W * 0.5), 0, W) / W;
+  const fv = clamp(finiteOr(state.cameraFocusY, H * 0.5), 0, H) / H;
+
   const count = Math.min(candidates.length, MAX_SHOCKWAVES);
   for (let i = 0; i < count; i++) {
     const c = candidates[i];
-    data[i * 4] = c.u;
-    data[i * 4 + 1] = c.v;
-    data[i * 4 + 2] = c.radiusUV;
+    data[i * 4] = zoom > 1.0005 ? fu + (c.u - fu) * zoom : c.u;
+    data[i * 4 + 1] = zoom > 1.0005 ? fv + (c.v - fv) * zoom : c.v;
+    data[i * 4 + 2] = zoom > 1.0005 ? clamp(c.radiusUV * zoom, 0.005, 0.75) : c.radiusUV;
     data[i * 4 + 3] = c.strength;
   }
   return { count, data };
