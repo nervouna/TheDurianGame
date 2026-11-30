@@ -1,4 +1,5 @@
 // 6 Iconic Malaysian Durian Varieties + 5 Full Penang Campaign Missions + Endless Roguelite & Boss Rush Builders
+import { rng } from './core/state.js';
 
 export const DURIAN_ORDER = ['kampung', 'musang', 'bio', 'redprawn', 'blackthorn', 'bamboo'];
 
@@ -783,7 +784,7 @@ export function buildEndlessArena(waveNum = 1) {
   const maxIdx = Math.min(pool.length, 3 + Math.floor(waveNum * 0.8));
 
   for (let i = 0; i < count; i++) {
-    const t = pool[Math.floor(Math.random() * maxIdx)];
+    const t = pool[Math.floor(rng() * maxIdx)];
     const sideX = i % 2 === 0 ? 560 + (i * 35) % 180 : 40 + (i * 29) % 120;
     const isAir = t === 'ufo' || t === 'jetpack_raider' || t === 'kamikaze_jelly' || t === 'sniper_drone';
     enemies.push({

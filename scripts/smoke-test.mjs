@@ -1,6 +1,8 @@
-// Headless ESM smoke test (compatible with both Node.js CI and GJS SpiderMonkey):
-// Boots game.js and simulates all 5 Penang Campaign Missions, 3 Heroes, Vehicles,
-// 6 Durian varieties, Kopitiam Shop/Perks, Endless Survival, and 5-Boss Rush!
+// Headless ESM regression suite (compatible with Node.js CI):
+// Verifies deterministic seeded stepping, window.__DURIAN_GAME__ inspection bridge,
+// all 5 Penang Missions + 5 Boss Phase 1 & 2, 3 Heroes, 6 Durian varieties,
+// Chemical Reactions (Thermobaric, Chain Lightning, Cryo Shatter), Vehicles + Anti-Air + Eject,
+// Kopitiam Shop Perk Draft + Purchase, Endless Waves 1 & 5, 5-Boss Rush, and Telemetry.
 
 function makeMockCanvas(width = 64, height = 64) {
   return {
@@ -45,17 +47,23 @@ function makeMockCanvas(width = 64, height = 64) {
   };
 }
 
-const keyDownListeners = [];
-const keyUpListeners = [];
+function assert(cond, msg) {
+  if (!cond) {
+    throw new Error(`Assertion failed: ${msg}`);
+  }
+}
+
+function readAchievements() {
+  const raw = globalThis.localStorage.getItem('durian_slug_penang_save_v1');
+  if (!raw) return {};
+  return JSON.parse(raw).achievements || {};
+}
 
 if (!globalThis.window) {
   globalThis.window = {};
 }
 globalThis.window.AudioContext = null;
-globalThis.window.addEventListener = (type, fn) => {
-  if (type === 'keydown') keyDownListeners.push(fn);
-  if (type === 'keyup') keyUpListeners.push(fn);
-};
+globalThis.window.addEventListener = () => {};
 
 if (!globalThis.localStorage) {
   globalThis.localStorage = {
@@ -82,99 +90,235 @@ if (!globalThis.performance) {
   globalThis.performance = { now: () => 0 };
 }
 
-function tapKey(code) {
-  for (const fn of keyDownListeners) fn({ code, preventDefault() {} });
-  for (const fn of keyUpListeners) fn({ code, preventDefault() {} });
-}
-
-let rafCallback = null;
-let simTime = 0;
-globalThis.requestAnimationFrame = (cb) => {
-  rafCallback = cb;
-};
-
-function stepFrames(count) {
-  for (let i = 0; i < count; i++) {
-    simTime += 16.67;
-    if (rafCallback) rafCallback(simTime);
-  }
-}
+globalThis.requestAnimationFrame = () => {};
 
 await import('../src/game.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
-if (!api) throw new Error('Missing __DURIAN_GAME__ test bridge');
+assert(api, 'Missing __DURIAN_GAME__ test bridge');
 
-// 1. Step Title -> Hero Select -> Campaign Mission 1
-stepFrames(3);
-tapKey('KeyJ');
-stepFrames(2);
-tapKey('KeyJ');
-stepFrames(2);
-tapKey('KeyJ');
-stepFrames(10);
+const requiredMethods = [
+  'getState',
+  'loadMission',
+  'startEndless',
+  'startBossRush',
+  'openShopPreview',
+  'setHeroX',
+  'setSeed',
+  'stepFrames',
+  'getSnapshot',
+  'getTelemetry',
+  'jumpToBoss',
+  'jumpToVehicleCombat',
+  'openTitlePreview',
+  'setInputState',
+  'clearInputState'
+];
+for (const m of requiredMethods) {
+  assert(typeof api[m] === 'function', `Missing bridge method: ${m}`);
+}
 
-// 2. Test all 5 Campaign Missions & Bosses across all 3 Heroes + 6 Durians + Vehicles!
+function tapKey(code, framesAfter = 0) {
+  api.setInputState({ justPressed: { [code]: true } });
+  api.stepFrames(1);
+  api.clearInputState();
+  if (framesAfter > 0) api.stepFrames(framesAfter);
+}
+
+// 1. Determinism Check: two seeded (1337) 60-frame Mission 1 combat sequences
+function runSeededCombatSequence() {
+  api.setSeed(1337);
+  api.loadMission(0, 'ah_keong');
+  api.setHeroX(310);
+  let frame = 0;
+  api.setInputState(() => {
+    const f = frame++;
+    return {
+      keys: {
+        KeyD: true,
+        KeyJ: f >= 1 && f < 16
+      },
+      justPressed: {
+        KeyJ: f === 1,
+        KeyU: f === 24
+      }
+    };
+  });
+  api.stepFrames(60);
+  const snap = api.getSnapshot();
+  api.clearInputState();
+  return snap;
+}
+
+const detA = runSeededCombatSequence();
+const detB = runSeededCombatSequence();
+assert(detA.score > 0, `Expected seeded combat to score points, got ${detA.score}`);
+assert(detA.hero.x === detB.hero.x && detA.hero.y === detB.hero.y, 'Determinism failed: hero position mismatch');
+assert(detA.score === detB.score, 'Determinism failed: score mismatch');
+assert(detA.enemies === detB.enemies, 'Determinism failed: enemy count mismatch');
+assert(JSON.stringify(detA) === JSON.stringify(detB), 'Determinism failed: full snapshot mismatch');
+
+// 2. Title Preview & Menu Flow
+const titleSnap = api.openTitlePreview();
+assert(titleSnap.state === 'title' && titleSnap.biome === 'georgetown', 'openTitlePreview failed');
+api.stepFrames(3);
+tapKey('KeyJ', 2);
+assert(api.getSnapshot().state === 'select', 'Title -> Select failed');
+tapKey('KeyJ', 2);
+assert(api.getSnapshot().state === 'map_intro', 'Select -> Map Intro failed');
+tapKey('KeyJ', 4);
+assert(api.getSnapshot().state === 'playing', 'Map Intro -> Playing failed');
+
+// 3. All 5 Campaign Missions + All 5 Bosses (Phase 1 & Phase 2) + 3 Heroes + 6 Durians
 const heroes = ['ah_keong', 'mei_ling', 'anand'];
+const durians = ['kampung', 'musang', 'bio', 'redprawn', 'blackthorn', 'bamboo'];
+const bossTypes = ['boss', 'boss_naga', 'boss_wafer', 'boss_leviathan', 'boss_emperor'];
+
 for (let m = 0; m < 5; m++) {
   const h = heroes[m % heroes.length];
-  api.loadMission(m, h);
-  stepFrames(5);
+  const p1 = api.jumpToBoss(m, h, 1);
+  assert(p1.state === 'playing' && p1.mode === 'campaign' && p1.stageIndex === m, `Mission ${m + 1} P1 state invalid`);
+  assert(p1.hero.id === h, `Mission ${m + 1} hero mismatch`);
+  assert(p1.boss && p1.boss.type === bossTypes[m], `Mission ${m + 1} boss type mismatch`);
+  assert(p1.boss.hp === p1.boss.maxHp, `Mission ${m + 1} phase 1 boss should have full HP`);
+  assert(p1.enemies >= 1, `Mission ${m + 1} phase 1 boss wave empty`);
+  api.stepFrames(15);
 
-  // Cycle durians, swing, throw sub-weapon, eat durian
-  tapKey(`Digit${(m % 6) + 1}`);
-  tapKey('KeyJ');
-  stepFrames(6);
-  tapKey('KeyU');
-  tapKey('KeyL');
-  stepFrames(8);
+  const p2 = api.jumpToBoss(m, h, 2);
+  assert(p2.boss && p2.boss.type === bossTypes[m], `Mission ${m + 1} phase 2 boss type mismatch`);
+  assert(p2.boss.hp < p2.boss.maxHp * 0.5, `Mission ${m + 1} phase 2 boss HP not lowered`);
+  api.stepFrames(75);
+  const p2After = api.getSnapshot();
+  assert(p2After.boss && p2After.boss.phase > 0, `Mission ${m + 1} phase 2 AI did not advance`);
+}
 
-  // Advance to boss trigger zone & simulate boss combat + rendering!
-  const bossTriggerX = [2850, 3100, 3300, 3500, 3780][m];
-  api.setHeroX(bossTriggerX);
-  stepFrames(20);
-
-  const st = api.getState();
-  if (st.enemies < 1) {
-    throw new Error(`Mission ${m + 1} failed to spawn boss wave!`);
+for (const heroId of heroes) {
+  api.loadMission(0, heroId);
+  assert(api.getSnapshot().hero.id === heroId, `Hero load failed for ${heroId}`);
+  for (let d = 0; d < durians.length; d++) {
+    tapKey(`Digit${d + 1}`);
+    assert(api.getSnapshot().hero.variety === durians[d], `Durian switch failed for ${durians[d]}`);
+    tapKey('KeyJ', 14);
   }
+  tapKey('KeyU', 4);
+  tapKey('KeyL', 4);
 }
 
-// 2b. Explicitly test Vehicle Mounting + Upward Anti-Air Shooting (W + J & W + U)!
+// 4. Chemical Reactions: Thermobaric Blast, Chain Lightning, Cryo Shatter
+// 4a. Thermobaric Blast (Bio-Gas cloud + Red Prawn fire)
+api.setSeed(42);
 api.loadMission(0, 'ah_keong');
-api.setHeroX(935);
-stepFrames(2);
-tapKey('KeyF'); // Mount Trishaw Slug!
-for (const fn of keyDownListeners) {
-  fn({ code: 'KeyW', preventDefault() {} });
-  fn({ code: 'KeyJ', preventDefault() {} });
-  fn({ code: 'KeyU', preventDefault() {} });
-}
-stepFrames(8);
-for (const fn of keyUpListeners) {
-  fn({ code: 'KeyW', preventDefault() {} });
-  fn({ code: 'KeyJ', preventDefault() {} });
-  fn({ code: 'KeyU', preventDefault() {} });
-}
+api.setHeroX(355);
+api.stepFrames(2);
+tapKey('Digit3');
+api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyS: true } });
+api.stepFrames(14);
+api.clearInputState();
+const gasSnap = api.getSnapshot();
+assert(gasSnap.gasClouds >= 1, `Expected Bio-Gas cloud to spawn, got ${gasSnap.gasClouds}`);
 
-// 3. Test Kopitiam Shop & Roguelite Perk Draft
+tapKey('Digit4');
+api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyS: true } });
+api.stepFrames(14);
+api.clearInputState();
+const thermoSnap = api.getSnapshot();
+assert(
+  thermoSnap.gasClouds < gasSnap.gasClouds,
+  `Expected Thermobaric blast to consume gas cloud (before=${gasSnap.gasClouds}, after=${thermoSnap.gasClouds})`
+);
+assert(thermoSnap.firePools === 0, `Expected Thermobaric blast to consume fire splash, got ${thermoSnap.firePools}`);
+assert(thermoSnap.score > gasSnap.score, `Expected Thermobaric blast to kill nearby enemy, score=${thermoSnap.score}`);
+assert(readAchievements().thermobaric === true, 'Thermobaric achievement did not trigger');
+
+// 4b. Chain Lightning (Black Thorn)
+api.setSeed(42);
+api.loadMission(0, 'ah_keong');
+api.setHeroX(335);
+api.stepFrames(2);
+tapKey('Digit5');
+tapKey('KeyJ', 14);
+const boltSnap = api.getSnapshot();
+assert(boltSnap.combo >= 2, `Expected Chain Lightning multi-hit combo >= 2, got ${boltSnap.combo}`);
+assert(boltSnap.score >= 200, `Expected Chain Lightning kill score >= 200, got ${boltSnap.score}`);
+
+// 4c. Cryo Shatter (Green Bamboo freeze + shatter against Crab Mech)
+api.setSeed(42);
+api.loadMission(0, 'ah_keong');
+api.setHeroX(1195);
+api.stepFrames(2);
+tapKey('Digit6');
+tapKey('KeyJ', 16);
+tapKey('KeyJ', 16);
+const cryoSnap = api.getSnapshot();
+assert(cryoSnap.combo >= 2, `Expected Cryo Shatter combo >= 2, got ${cryoSnap.combo}`);
+assert(readAchievements().cryo_breaker === true, 'Cryo Shatter achievement did not trigger');
+
+// 5. Vehicle Mounting, Anti-Air Shooting, and Vehicle Eject Detonation
+const trishawSnap = api.jumpToVehicleCombat(0, 'ah_keong');
+assert(trishawSnap.hero.inVehicle === true && trishawSnap.vehicles >= 1, 'Failed to mount Trishaw Slug');
+api.setInputState({ keys: { KeyW: true, KeyJ: true }, justPressed: { KeyU: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyW: true, KeyJ: true } });
+api.stepFrames(9);
+api.clearInputState();
+assert(api.getSnapshot().hero.inVehicle === true, 'Should remain mounted while anti-air firing');
+
+tapKey('KeyF');
+const ejectSnap = api.getSnapshot();
+assert(ejectSnap.hero.inVehicle === false && ejectSnap.hero.vy < 0, 'Vehicle eject jump failed');
+api.stepFrames(30);
+assert(api.getSnapshot().vehicles === 0, 'Ejected vehicle did not detonate and despawn');
+
+const wokSnap = api.jumpToVehicleCombat(2, 'mei_ling');
+assert(wokSnap.hero.inVehicle === true, 'Failed to mount Wok-Mech in Mission 3');
+
+// 6. Kopitiam Shop Perk Draft + Item Purchase
 api.openShopPreview();
-stepFrames(4);
-tapKey('Digit1'); // Pick perk 1
-stepFrames(4);
-tapKey('KeyJ');   // Buy first shop item
-stepFrames(4);
+const shopStart = api.getSnapshot();
+assert(shopStart.state === 'shop' && shopStart.coins === 180 && shopStart.runPerks.length === 0, 'Shop preview init failed');
+tapKey('Digit1', 2);
+const afterDraft = api.getSnapshot();
+assert(afterDraft.runPerks.length === 1, 'Kopitiam perk draft failed');
+tapKey('KeyJ', 2);
+const afterBuy = api.getSnapshot();
+assert(afterBuy.coins === 145, `Expected 145 coins after buying first shop item, got ${afterBuy.coins}`);
 
-// 4. Test Kimberley Endless Survival (Wave 1 & Boss Wave 5)
+// 7. Endless Survival (Waves 1 & 5)
 api.startEndless(1);
-stepFrames(15);
-api.startEndless(5);
-stepFrames(15);
+api.stepFrames(15);
+const end1 = api.getSnapshot();
+assert(end1.mode === 'endless' && end1.endlessWave === 1 && end1.enemies >= 1, 'Endless wave 1 invalid');
 
-// 5. Test 5-Boss Rush Mode
+api.startEndless(5);
+api.stepFrames(15);
+const end5 = api.getSnapshot();
+assert(end5.mode === 'endless' && end5.endlessWave === 5 && end5.boss && end5.boss.type === 'boss', 'Endless boss wave 5 invalid');
+
+// 8. All 5 Boss Rush Encounters
 for (let b = 0; b < 5; b++) {
   api.startBossRush(b);
-  stepFrames(12);
+  api.stepFrames(12);
+  const br = api.getSnapshot();
+  assert(br.mode === 'boss_rush' && br.stageIndex === b, `Boss Rush ${b + 1} state invalid`);
+  assert(br.boss && br.boss.type === bossTypes[b], `Boss Rush ${b + 1} boss mismatch`);
 }
 
-console.log(`[OK] Comprehensive smoke test simulated ${Math.round(simTime / 16.67)} frames across 5 Missions, 3 Heroes, Shop, Endless & Boss Rush!`);
+// 9. Telemetry Sanity Check
+const tel = api.getTelemetry();
+assert(typeof tel.simSteps === 'number' && Number.isFinite(tel.simSteps) && tel.simSteps > 0, `Invalid simSteps: ${tel.simSteps}`);
+assert(typeof tel.fps === 'number' && Number.isFinite(tel.fps) && tel.fps >= 0, `Invalid fps: ${tel.fps}`);
+assert(typeof tel.frameTimeMs === 'number' && Number.isFinite(tel.frameTimeMs) && tel.frameTimeMs >= 0, `Invalid frameTimeMs: ${tel.frameTimeMs}`);
+assert(tel.timeScale === 1, `Expected timeScale === 1, got ${tel.timeScale}`);
+assert(typeof tel.hitstop === 'number' && Number.isFinite(tel.hitstop) && tel.hitstop >= 0, `Invalid hitstop: ${tel.hitstop}`);
+
+// Verify JSON serializability of getSnapshot()
+const serialized = JSON.parse(JSON.stringify(api.getSnapshot()));
+assert(serialized && typeof serialized === 'object', 'Snapshot must be JSON-serializable');
+
+console.log(
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry verified.`
+);

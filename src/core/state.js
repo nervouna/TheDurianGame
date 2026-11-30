@@ -112,6 +112,16 @@ export const G = {
   save: loadSaveData()
 };
 
+export function resetRunClock() {
+  G.time = 0;
+  G.hitstop = 0;
+  G.timeScale = 1;
+  G.shakeTime = 0;
+  G.shakeMag = 0;
+  G.bannerTimer = 0;
+  G.toastTimer = 0;
+}
+
 export function clearStageArrays() {
   G.platforms = [];
   G.vehicles = [];

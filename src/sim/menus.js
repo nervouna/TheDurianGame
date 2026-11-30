@@ -1,4 +1,4 @@
-import { G, clearStageArrays, triggerAchievement, rng } from '../core/state.js';
+import { G, clearStageArrays, resetRunClock, triggerAchievement, rng } from '../core/state.js';
 import { wasJustPressed, getMouseState } from '../core/input.js';
 import {
   GROUND_Y,
@@ -29,6 +29,7 @@ import {
 
 export function startNewRun() {
   const chosenHero = HEROES[G.selectedHeroIdx] || HEROES[0];
+  resetRunClock();
   G.score = 0;
   G.combo = 0;
   G.comboTimer = 0;
@@ -77,10 +78,11 @@ export function startNewRun() {
 
 export function loadCampaignMission(idx) {
   clearStageArrays();
+  resetRunClock();
   G.stageIndex = idx;
   G.camX = 0;
-  G.hitstop = 0;
-  G.shakeTime = 0;
+  G.combo = 0;
+  G.comboTimer = 0;
   G.maxStageCombo = 0;
   G.stagePowsRescued = 0;
 
@@ -111,6 +113,7 @@ export function loadCampaignMission(idx) {
 
 export function loadEndlessWave(waveNum) {
   clearStageArrays();
+  resetRunClock();
   G.endlessWave = waveNum;
   G.camX = 0;
   G.maxStageCombo = 0;
@@ -144,6 +147,7 @@ export function loadEndlessWave(waveNum) {
 
 export function loadBossRushStage(idx) {
   clearStageArrays();
+  resetRunClock();
   G.stageIndex = idx;
   G.camX = 0;
   const arena = buildBossRushArena(idx);
@@ -175,13 +179,18 @@ export function restartCurrentStage() {
 
 export function initTitlePreview() {
   clearStageArrays();
+  resetRunClock();
   const built = buildCampaignStage(0);
   G.levelLength = built.meta.length;
   G.currentBiome = 'georgetown';
+  G.camX = 0;
+  G.menuIndex = 0;
   G.platforms = built.platforms;
   G.props = built.props.map((p) => ({ ...p, hitFlash: 0 }));
   G.hero = createHeroEntity('ah_keong', 120, 0);
   G.flail = createFlailFor(G.hero);
+  G.coopHero = null;
+  G.coopFlail = null;
   G.state = 'title';
 }
 
