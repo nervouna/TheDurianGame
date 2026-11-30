@@ -1,6 +1,7 @@
 import { W, G } from './state.js';
 import { pollInput, endInputFrame, wasJustPressed } from './input.js';
 import { sfx } from '../audio.js';
+import { FX_PRESETS, normalizeFxPreset, syncScanlinesOverlay } from '../render/webgl_pipeline.js';
 
 export const FIXED_DT = 1 / 60;
 export const MAX_FRAME_DT = 0.05;
@@ -47,6 +48,33 @@ export function updateShake(dt) {
   }
 }
 
+export function updateChromaPulse(dt) {
+  if (G.chromaPulse > 0) {
+    G.chromaPulse = Math.max(0, G.chromaPulse * Math.exp(-8.5 * dt) - 0.5 * dt);
+  } else {
+    G.chromaPulse = 0;
+  }
+}
+
+function cycleFxPreset(pipeline) {
+  const current = normalizeFxPreset(
+    pipeline && typeof pipeline.getPreset === 'function' ? pipeline.getPreset() : G.fxPreset,
+    'FULL'
+  );
+  const idx = FX_PRESETS.indexOf(current);
+  const next = FX_PRESETS[(idx + 1) % FX_PRESETS.length];
+  if (pipeline && typeof pipeline.setPreset === 'function') {
+    pipeline.setPreset(next);
+  } else {
+    G.fxPreset = next;
+    syncScanlinesOverlay(next, false);
+  }
+  G.toastText = `FX: ${next}`;
+  G.toastTimer = 1.6;
+  sfx.menuMove();
+  return next;
+}
+
 export function updateCamera(dt) {
   if (!G.hero) return;
   if (G.mode === 'campaign') {
@@ -70,6 +98,11 @@ function executeFixedTick(callbacks) {
   G.time += FIXED_DT;
   sfx.bgm.update(FIXED_DT);
   updateShake(FIXED_DT);
+  updateChromaPulse(FIXED_DT);
+
+  if (wasJustPressed('KeyV')) {
+    cycleFxPreset(callbacks.pipeline);
+  }
 
   if (G.state === 'playing') {
     if (wasJustPressed('KeyM')) sfx.toggleMute();

@@ -61,6 +61,22 @@ export function spawnPickup(x, y, kind) {
   });
 }
 
+export function spawnShockwave(x, y, maxR = 120, duration = 0.45, color = '#ffd166', strength = 0.9) {
+  const dur = Math.max(0.05, Number(duration) || 0.45);
+  G.shockwaves.push({
+    x,
+    y,
+    r: 4,
+    maxR: Math.max(16, Number(maxR) || 120),
+    life: dur,
+    maxLife: dur,
+    dir: 0,
+    radial: true,
+    strength: Math.max(0, Number(strength) || 0.9),
+    color
+  });
+}
+
 export function awardCoins(amount, x, y) {
   const diff = DIFFICULTIES[G.difficultyIdx] || DIFFICULTIES[1];
   const vipMult = 1 + (G.save.upgrades.kopitiam_vip || 0) * 0.12;
@@ -299,5 +315,18 @@ export function updateEffects(dt) {
     pp.vy *= 0.92;
     pp.life -= dt;
     if (pp.life <= 0) G.popups.splice(i, 1);
+  }
+
+  for (let i = G.shockwaves.length - 1; i >= 0; i--) {
+    const sw = G.shockwaves[i];
+    if (!(sw.maxLife > 0)) {
+      sw.maxLife = Math.max(0.01, sw.life || 0.45);
+    }
+    sw.life -= dt;
+    if (sw.maxR > 0) {
+      const progress = Math.max(0, Math.min(1, 1 - sw.life / sw.maxLife));
+      sw.r = sw.maxR * progress;
+    }
+    if (sw.life <= 0) G.shockwaves.splice(i, 1);
   }
 }

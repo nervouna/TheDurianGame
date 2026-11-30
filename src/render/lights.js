@@ -1,6 +1,7 @@
 import { G, W, H } from '../core/state.js';
 
 export const MAX_LIGHTS = 32;
+export const MAX_SHOCKWAVES = 4;
 
 const GROUND_LINE_Y = 236;
 const TRANSITION_WORLD_X = (13 * 128) / 0.68;
@@ -518,4 +519,91 @@ export function collectFrameLights(state = G) {
   }
 
   return { count, positions, colors, params };
+}
+
+export function computeWaterRegion(biome = 'georgetown', camX = 0) {
+  const cx = finiteOr(camX, 0);
+  const waterTopUV = (GROUND_LINE_Y + 6) / H;
+  if (biome !== 'georgetown' && biome !== 'ferry_strait') {
+    return {
+      seaStartUV: 0,
+      seaEndUV: 0,
+      waterTopUV,
+      waterActive: 0,
+      active: false
+    };
+  }
+  const rawStart = biome === 'ferry_strait' ? 0 : Math.round(TRANSITION_WORLD_X - cx);
+  const rawEnd = biome === 'ferry_strait' ? Math.round(TRANSITION_WORLD_X - cx + 600) : W;
+  const seaStart = clamp(rawStart, 0, W);
+  const seaEnd = clamp(rawEnd, 0, W);
+  if (seaStart >= seaEnd) {
+    return {
+      seaStartUV: 0,
+      seaEndUV: 0,
+      waterTopUV,
+      waterActive: 0,
+      active: false
+    };
+  }
+  return {
+    seaStartUV: seaStart / W,
+    seaEndUV: seaEnd / W,
+    waterTopUV,
+    waterActive: 1,
+    active: true
+  };
+}
+
+export function collectFrameShockwaves(state = G) {
+  const data = new Float32Array(MAX_SHOCKWAVES * 4);
+  if (!state || !Array.isArray(state.shockwaves) || state.shockwaves.length === 0) {
+    return { count: 0, data };
+  }
+
+  const camX = finiteOr(state.camX, 0);
+  const candidates = [];
+  for (const sw of state.shockwaves) {
+    if (!sw) continue;
+    const x = finiteOr(sw.x, NaN);
+    const y = finiteOr(sw.y, NaN);
+    const life = finiteOr(sw.life, 0);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || life <= 0) continue;
+
+    const maxLife = Math.max(0.01, finiteOr(sw.maxLife, life));
+    const progress = clamp(1 - life / maxLife, 0, 1);
+    const maxR = finiteOr(sw.maxR, sw.radial ? 120 : 54);
+    const rawR = Number(sw.r);
+    const curR = Number.isFinite(rawR) && rawR > 0 ? rawR : Math.max(4, maxR * progress);
+    const radiusUV = clamp(curR / W, 0.005, 0.75);
+    const baseStrength = clamp(finiteOr(sw.strength, sw.radial ? 0.9 : 0.45), 0, 1.5);
+    const fade = clamp(life / maxLife, 0, 1);
+    const strength = clamp(baseStrength * (0.25 + 0.75 * fade), 0, 1.5);
+    const u = (x - camX) / W;
+    const v = y / H;
+    if (
+      u < -radiusUV - 0.1 ||
+      u > 1 + radiusUV + 0.1 ||
+      v < -radiusUV - 0.1 ||
+      v > 1 + radiusUV + 0.1
+    ) {
+      continue;
+    }
+    const priority = (sw.radial ? 100 : 10) + baseStrength * 10;
+    candidates.push({ u, v, radiusUV, strength, priority });
+  }
+
+  if (candidates.length > MAX_SHOCKWAVES) {
+    candidates.sort((a, b) => b.priority - a.priority);
+  }
+
+  const count = Math.min(candidates.length, MAX_SHOCKWAVES);
+  for (let i = 0; i < count; i++) {
+    const c = candidates[i];
+    data[i * 4] = c.u;
+    data[i * 4 + 1] = c.v;
+    data[i * 4 + 2] = c.radiusUV;
+    data[i * 4 + 3] = c.strength;
+  }
+  return { count, data };
 }

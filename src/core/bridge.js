@@ -7,8 +7,10 @@ import { tryMountOrEjectVehicle } from '../sim/vehicles.js';
 import {
   OFFSCREEN_WIDTH,
   OFFSCREEN_HEIGHT,
-  normalizeFxPreset
+  normalizeFxPreset,
+  syncScanlinesOverlay
 } from '../render/webgl_pipeline.js';
+import { computeWaterRegion } from '../render/lights.js';
 import {
   startNewRun,
   loadCampaignMission,
@@ -204,16 +206,23 @@ export function createInspectionBridge(loopCallbacks) {
       width: OFFSCREEN_WIDTH,
       height: OFFSCREEN_HEIGHT,
       webglAvailable: false,
-      lastLightCount: 0
+      lastLightCount: 0,
+      lastShockwaveCount: 0,
+      lastChromaPulse: Number(G.chromaPulse) || 0,
+      waterRegion: computeWaterRegion(G.currentBiome, G.camX)
     };
   }
 
   function setFxPreset(preset) {
     const pipeline = loopCallbacks?.pipeline;
-    const applied =
-      pipeline && typeof pipeline.setPreset === 'function'
-        ? pipeline.setPreset(preset)
-        : (G.fxPreset = normalizeFxPreset(preset, G.fxPreset || 'FULL'));
+    let applied;
+    if (pipeline && typeof pipeline.setPreset === 'function') {
+      applied = pipeline.setPreset(preset);
+    } else {
+      applied = normalizeFxPreset(preset, G.fxPreset || 'FULL');
+      G.fxPreset = applied;
+      syncScanlinesOverlay(applied, false);
+    }
     if (loopCallbacks?.render) {
       loopCallbacks.render();
     }
