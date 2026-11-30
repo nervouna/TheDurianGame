@@ -43,6 +43,7 @@ export const G = {
   timeScale: 1,
   shakeTime: 0,
   shakeMag: 0,
+  chromaPulse: 0,
   camX: 0,
   levelLength: 3300,
   currentBiome: 'georgetown',
@@ -119,6 +120,7 @@ export function resetRunClock() {
   G.timeScale = 1;
   G.shakeTime = 0;
   G.shakeMag = 0;
+  G.chromaPulse = 0;
   G.bannerTimer = 0;
   G.toastTimer = 0;
 }
@@ -161,6 +163,12 @@ export function triggerAchievement(achId) {
 export function addShake(mag, dur = 0.16) {
   G.shakeMag = Math.max(G.shakeMag, mag);
   G.shakeTime = Math.max(G.shakeTime, dur);
+}
+
+export function addChromaPulse(amount = 0.5) {
+  const val = Number(amount);
+  if (!Number.isFinite(val) || val <= 0) return;
+  G.chromaPulse = Math.min(1, Math.max(G.chromaPulse || 0, val));
 }
 
 export function addPopup(x, y, text, color = '#ffd166', scale = 1) {

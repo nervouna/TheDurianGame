@@ -1,10 +1,11 @@
-import { G, GRAVITY, hasPerk, triggerAchievement, addPopup, rng } from '../core/state.js';
+import { G, GRAVITY, hasPerk, triggerAchievement, addChromaPulse, addPopup, rng } from '../core/state.js';
 import { getMouseState } from '../core/input.js';
 import { GROUND_Y } from '../world.js';
 import { sfx } from '../audio.js';
 import {
   spawnDebris,
   spawnParticles,
+  spawnShockwave,
   rescuePow,
   resolvePlatformLanding
 } from './props.js';
@@ -190,6 +191,8 @@ export function updateMountedVehicle(p, dt, controls) {
           b.vy = sinA * 350;
           b.color = '#ffd166';
           sfx.deflect();
+          addChromaPulse(0.35);
+          spawnShockwave(b.x, b.y, 52, 0.22, '#ffd166', 0.4);
         }
       }
     }

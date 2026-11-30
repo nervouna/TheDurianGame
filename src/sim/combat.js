@@ -1,4 +1,4 @@
-import { G, W, GRAVITY, hasPerk, triggerAchievement, addShake, addPopup, addCombo, rng } from '../core/state.js';
+import { G, W, GRAVITY, hasPerk, triggerAchievement, addShake, addChromaPulse, addPopup, addCombo, rng } from '../core/state.js';
 import { isKeyDown, getMouseState } from '../core/input.js';
 import { DURIAN_ORDER, DURIAN_VARIETIES, GROUND_Y } from '../world.js';
 import { HEROES, DIFFICULTIES, writeSaveData } from '../progression.js';
@@ -8,6 +8,7 @@ import {
   spawnSNKExplosion,
   spawnDebris,
   spawnPickup,
+  spawnShockwave,
   awardCoins,
   damageStreetProp,
   rescuePow
@@ -27,8 +28,10 @@ export function triggerThermobaricCombo(gx, gy, baseRadius) {
 
   sfx.thermobaricBoom();
   addShake(11, 0.42);
+  addChromaPulse(0.95);
   G.hitstop = Math.max(G.hitstop, 0.06);
   spawnSNKExplosion(gx, gy - 12, 6, 30, 1.35, 'thermobaric');
+  spawnShockwave(gx, gy - 12, Math.max(150, r * 1.45), 0.48, '#f72585', 1.0);
   spawnParticles(gx, gy - 10, 32, ['#a3e635', '#f72585', '#ffbe0b', '#ffffff'], 60, 250, 240, 3);
   addPopup(gx, gy - 42, '毒火沼气大轰爆!! THERMOBARIC!!', '#f72585', 1.3);
   triggerAchievement('thermobaric');
@@ -164,10 +167,13 @@ export function triggerExplosion(x, y, radius = 68, damage = 65) {
     }
   }
 
+  const heavy = radius >= 90;
   sfx.explosion(radius > 50);
   addShake(7.5, 0.3);
+  addChromaPulse(heavy ? 0.85 : 0.55);
   G.hitstop = Math.max(G.hitstop, 0.045);
   spawnSNKExplosion(x, y - 18, 4, 22, 1.2);
+  spawnShockwave(x, y - 16, Math.max(96, radius * 1.45), heavy ? 0.46 : 0.36, '#ff9f1c', heavy ? 0.95 : 0.72);
   spawnDebris(x, y - 10, 'rivet', 5);
   spawnParticles(x, y - 12, 22, ['#ffbe0b', '#fb5607', '#ffffff', '#495057'], 45, 220, 280, 3);
   addPopup(x, y - 34, 'KABOOM!!', '#ff9f1c', 1.2);
@@ -220,7 +226,9 @@ export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
     } else if (isBossType(e.type) && G.mode === 'endless') {
       sfx.explosion(true);
       addShake(11, 0.6);
+      addChromaPulse(1.0);
       spawnSNKExplosion(e.x, e.y, 8, 42, 1.35);
+      spawnShockwave(e.x, e.y - 24, 190, 0.58, '#ffbe0b', 1.0);
       G.save.stars += 2;
       G.runStarsEarned += 2;
       writeSaveData(G.save);
@@ -274,6 +282,7 @@ export function hurtPlayer(p, rawDmg) {
     const rem = scaledDmg - absorbed;
     p.invuln = 0.6;
     sfx.deflect();
+    addChromaPulse(0.35);
     addPopup(p.x, p.y - 44, '娘惹盾抵挡!', '#72efdd');
     if (rem <= 0) return;
     p.hp = Math.max(0, p.hp - rem);
@@ -412,9 +421,11 @@ export function eatDurianHeal(p) {
     sfx.overheat(hDef.ultVoice);
     triggerAchievement('super_jelak');
     addShake(6, 0.3);
+    addChromaPulse(0.75);
     addPopup(p.x, p.y - 58, '上火狂暴!! SUPER FEVER!!', '#ffbe0b', 1.25);
-    G.shockwaves.push({ x: p.x, y: p.y, dir: 1, life: 0.45, color: '#ff9f1c' });
-    G.shockwaves.push({ x: p.x, y: p.y, dir: -1, life: 0.45, color: '#ff9f1c' });
+    spawnShockwave(p.x, p.y - 20, 115, 0.42, '#ff9f1c', 0.7);
+    G.shockwaves.push({ x: p.x, y: p.y, dir: 1, life: 0.45, maxLife: 0.45, color: '#ff9f1c' });
+    G.shockwaves.push({ x: p.x, y: p.y, dir: -1, life: 0.45, maxLife: 0.45, color: '#ff9f1c' });
   }
 }
 
@@ -474,6 +485,8 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
       b.explosive = p.heroId === 'mei_ling';
       b.color = p.heroId === 'mei_ling' ? '#ff9f1c' : '#ffd166';
       sfx.deflect();
+      addChromaPulse(0.45);
+      spawnShockwave(b.x, b.y, 56, 0.24, '#ffd166', 0.45);
       G.score += 60;
       addCombo(1);
       G.save.totalDeflects = (G.save.totalDeflects || 0) + 1;
@@ -528,6 +541,8 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
         e.vx = knockDir * 360;
         e.vy = -45;
         sfx.deflect();
+        addChromaPulse(0.45);
+        spawnShockwave(e.x, e.y - 12, 60, 0.25, '#ffd166', 0.5);
         addPopup(e.x, e.y - 20, 'HOME RUN!! 拍飞自爆水母!', '#ffd166');
         continue;
       }
@@ -536,6 +551,7 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
       if (e.type === 'shield_brute' && e.shieldHp > 0 && fromFront && heavyMult < 1.3 && !variety.lightning) {
         e.shieldHp -= baseDmg * 0.75;
         sfx.deflect();
+        addChromaPulse(0.30);
         spawnParticles(f.x, f.y, 6, ['#00f5d4', '#ffffff'], 30, 100, 100, 2);
         addPopup(e.x, e.y - 42, e.shieldHp <= 0 ? '破盾!! SHIELD BREAK!' : '护盾格挡! 用蓄力重击!', '#00f5d4');
         continue;
@@ -545,6 +561,12 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
       sfx.hitMeat(isCrit);
       G.hitstop = Math.max(G.hitstop, isCrit ? 0.042 : 0.022);
       addShake(isCrit ? 5.5 : 3.0, 0.14);
+      if (isCrit) {
+        addChromaPulse(heavyMult > 1.2 ? 0.58 : 0.42);
+        if (heavyMult > 1.2) {
+          spawnShockwave(f.x, f.y, 74, 0.28, variety.pulpColor, 0.55);
+        }
+      }
 
       damageEnemy(e, baseDmg, knockDir, false);
       spawnParticles(f.x, f.y, 10, [variety.pulpColor, variety.spikeColor, '#ffffff'], 40, 155, 280, 3);
@@ -642,7 +664,7 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
         addShake(4, 0.14);
         spawnParticles(f.x, GROUND_Y, 10, ['#e9c46a', '#adb5bd', variety.spikeColor], 30, 120, 320, 2);
         if (variety.shockwave || p.overheatTimer > 0) {
-          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: p.facing, life: 0.44, color: '#ffd166' });
+          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: p.facing, life: 0.44, maxLife: 0.44, color: '#ffd166' });
         }
         if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 12, 44, 4.2);
         if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
@@ -706,9 +728,11 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
         f.hitSet.add('heavy_slam');
         sfx.explosion(false);
         addShake(6.5, 0.22);
+        addChromaPulse(0.55);
         spawnSNKExplosion(f.x, GROUND_Y - 12, 1, 6, 0.65);
-        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, color: variety.pulpColor });
-        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, color: variety.pulpColor });
+        spawnShockwave(f.x, GROUND_Y - 12, 92, 0.34, variety.pulpColor, 0.65);
+        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
+        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
         if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);
         if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
       }
@@ -730,8 +754,8 @@ export function updateShockwaves(dt) {
   const swDmg = 65 * (hasPerk('long_chain') ? 1.35 : 1.0) * getBaseDamageBonus();
   for (let i = G.shockwaves.length - 1; i >= 0; i--) {
     const sw = G.shockwaves[i];
+    if (sw.radial || !sw.dir) continue;
     sw.x += sw.dir * 275 * dt;
-    sw.life -= dt;
     spawnParticles(sw.x, sw.y - 3, 1, [sw.color, '#ffffff'], 10, 45, 200, 2);
     for (const e of G.enemies) {
       if (Math.abs(e.x - sw.x) < 22 && Math.abs(e.y - sw.y) < 34) {
@@ -739,7 +763,6 @@ export function updateShockwaves(dt) {
         damageEnemy(e, swDmg * dt, sw.dir, true);
       }
     }
-    if (sw.life <= 0) G.shockwaves.splice(i, 1);
   }
 }
 

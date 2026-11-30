@@ -96,7 +96,19 @@ globalThis.requestAnimationFrame = () => {};
 
 await import('../src/game.js');
 const { G } = await import('../src/core/state.js');
-const { MAX_LIGHTS, collectFrameLights, getBiomeAtmosphere } = await import('../src/render/lights.js');
+const {
+  MAX_LIGHTS,
+  MAX_SHOCKWAVES,
+  collectFrameLights,
+  getBiomeAtmosphere,
+  computeWaterRegion,
+  collectFrameShockwaves
+} = await import('../src/render/lights.js');
+const {
+  computeWaterRegion: pipelineComputeWaterRegion,
+  syncScanlinesOverlay
+} = await import('../src/render/webgl_pipeline.js');
+const { ditherBand } = await import('../src/pixel_engine.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -475,6 +487,270 @@ assert(
 const serialized = JSON.parse(JSON.stringify(api.getSnapshot()));
 assert(serialized && typeof serialized === 'object', 'Snapshot must be JSON-serializable');
 
+// 12. [V] Hotkey Cycling, Water Region Bounds, Shockwaves & Chromatic Aberration Decay
+assert(
+  typeof pipelineComputeWaterRegion === 'function',
+  'computeWaterRegion must also be exported from webgl_pipeline.js'
+);
+
+api.openTitlePreview();
+api.setFxPreset('FULL');
+assert(api.getRenderInfo().preset === 'FULL', 'Failed to reset preset to FULL before KeyV test');
+for (const expected of ['CLEAN', 'RAW', 'FULL']) {
+  tapKey('KeyV');
+  assert(
+    api.getRenderInfo().preset === expected,
+    `Title KeyV cycling expected ${expected}, got ${api.getRenderInfo().preset}`
+  );
+  assert(G.toastText === `FX: ${expected}`, `Expected toast FX: ${expected}, got ${G.toastText}`);
+}
+
+api.loadMission(0, 'ah_keong');
+for (const expected of ['CLEAN', 'RAW', 'FULL']) {
+  tapKey('KeyV');
+  assert(
+    api.getRenderInfo().preset === expected,
+    `Playing KeyV cycling expected ${expected}, got ${api.getRenderInfo().preset}`
+  );
+}
+
+const geoStartWater = computeWaterRegion('georgetown', 0);
+assert(!geoStartWater.active && geoStartWater.waterActive === 0, 'Georgetown start should have inactive water');
+
+const chewJettyWater = computeWaterRegion('georgetown', 2100);
+assert(
+  chewJettyWater.active &&
+    chewJettyWater.waterActive === 1 &&
+    chewJettyWater.seaStartUV > 0 &&
+    chewJettyWater.seaEndUV === 1 &&
+    chewJettyWater.waterTopUV > 0.8 &&
+    chewJettyWater.waterTopUV < 0.9,
+  `Expected Chew Jetty water active at camX=2100, got ${JSON.stringify(chewJettyWater)}`
+);
+
+const ferryWater = computeWaterRegion('ferry_strait', 0);
+assert(
+  ferryWater.active && ferryWater.waterActive === 1 && ferryWater.seaStartUV === 0 && ferryWater.seaEndUV === 1,
+  `Expected Ferry Strait water active at camX=0, got ${JSON.stringify(ferryWater)}`
+);
+
+for (const dryBiome of ['penang_hill', 'bayan_lepas', 'balik_pulau']) {
+  const dry = computeWaterRegion(dryBiome, 2200);
+  assert(!dry.active && dry.waterActive === 0, `Expected ${dryBiome} water inactive`);
+}
+
+api.loadMission(0, 'ah_keong');
+api.stepFrames(1);
+assert(api.getRenderInfo().waterRegion.active === false, 'Mission 1 start render waterRegion should be inactive');
+
+api.setHeroX(2580);
+api.stepFrames(1);
+assert(G.camX >= 2100, `Expected Mission 1 Chew Jetty camX >= 2100, got ${G.camX}`);
+assert(
+  api.getRenderInfo().waterRegion.active === true && api.getRenderInfo().waterRegion.waterActive === 1,
+  'Mission 1 Chew Jetty render waterRegion should be active'
+);
+
+api.loadMission(3, 'ah_keong');
+api.stepFrames(1);
+assert(G.currentBiome === 'ferry_strait', 'Expected Mission 4 biome ferry_strait');
+assert(
+  api.getRenderInfo().waterRegion.active === true && api.getRenderInfo().waterRegion.waterActive === 1,
+  'Mission 4 Ferry Strait render waterRegion should be active'
+);
+
+api.loadMission(1, 'ah_keong');
+api.setHeroX(2500);
+api.stepFrames(1);
+assert(G.currentBiome === 'penang_hill', 'Expected Mission 2 biome penang_hill');
+assert(api.getRenderInfo().waterRegion.active === false, 'Mission 2 Penang Hill render waterRegion should be inactive');
+
+function assertValidShockwavePack(pack, label) {
+  assert(
+    pack && Number.isInteger(pack.count) && pack.count >= 0 && pack.count <= MAX_SHOCKWAVES,
+    `${label}: shockwave count out of bounds (${pack?.count})`
+  );
+  assert(
+    pack.data instanceof Float32Array && pack.data.length === MAX_SHOCKWAVES * 4,
+    `${label}: invalid shockwave buffer`
+  );
+  for (let i = 0; i < pack.data.length; i++) {
+    assert(Number.isFinite(pack.data[i]), `${label}: non-finite shockwave value at ${i}`);
+  }
+}
+
+// 12a. Thermobaric Blast Shockwave + Chroma Pulse Trigger & Decay
+api.setSeed(42);
+api.loadMission(0, 'ah_keong');
+api.setHeroX(355);
+api.stepFrames(2);
+tapKey('Digit3');
+api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyS: true } });
+api.stepFrames(14);
+api.clearInputState();
+
+tapKey('Digit4');
+let peakThermoChroma = 0;
+let peakThermoShockwaves = 0;
+api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyS: true } });
+for (let f = 0; f < 14; f++) {
+  api.stepFrames(1);
+  peakThermoChroma = Math.max(peakThermoChroma, G.chromaPulse);
+  peakThermoShockwaves = Math.max(peakThermoShockwaves, G.shockwaves.length);
+  if (G.shockwaves.length > 0) {
+    const pack = collectFrameShockwaves(G);
+    assertValidShockwavePack(pack, 'thermobaric-active');
+  }
+}
+api.clearInputState();
+assert(peakThermoChroma > 0.5, `Expected thermobaric blast chromaPulse > 0.5, got ${peakThermoChroma}`);
+assert(peakThermoShockwaves >= 1, `Expected thermobaric blast shockwave, got ${peakThermoShockwaves}`);
+
+api.stepFrames(40);
+assert(G.chromaPulse === 0, `Expected thermobaric chromaPulse to decay to 0, got ${G.chromaPulse}`);
+assert(G.shockwaves.length === 0, `Expected thermobaric shockwaves to decay to 0, got ${G.shockwaves.length}`);
+
+// 12b. Boss Explosion Shockwave + Chroma Pulse Trigger & Decay (even after transitioning to stage_clear)
+api.jumpToBoss(3, 'ah_keong', 1);
+assert(G.bossRef && G.bossRef.type === 'boss_leviathan', 'Expected Mission 4 Boss Leviathan');
+G.bossRef.hp = 1;
+api.setHeroX(G.bossRef.x - 36);
+tapKey('Digit2');
+api.setInputState({ justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.clearInputState();
+for (let f = 0; f < 12 && G.state === 'playing'; f++) {
+  api.stepFrames(1);
+}
+assert(G.state === 'stage_clear', `Expected boss kill to enter stage_clear, got ${G.state}`);
+assert(G.chromaPulse > 0.5, `Expected boss explosion chromaPulse > 0.5, got ${G.chromaPulse}`);
+assert(G.shockwaves.length >= 1, `Expected boss explosion shockwave, got ${G.shockwaves.length}`);
+assertValidShockwavePack(collectFrameShockwaves(G), 'boss-victory');
+
+api.stepFrames(45);
+assert(G.chromaPulse === 0, `Expected boss chromaPulse to decay to 0 in stage_clear, got ${G.chromaPulse}`);
+assert(G.shockwaves.length === 0, `Expected boss shockwaves to decay to 0 in stage_clear, got ${G.shockwaves.length}`);
+
+// 12c. Vehicle Eject Detonation Shockwave + Chroma Pulse Trigger & Decay
+api.jumpToVehicleCombat(0, 'ah_keong');
+tapKey('KeyF');
+let peakVehChroma = 0;
+let peakVehShockwaves = 0;
+for (let f = 0; f < 32; f++) {
+  api.stepFrames(1);
+  peakVehChroma = Math.max(peakVehChroma, G.chromaPulse);
+  peakVehShockwaves = Math.max(peakVehShockwaves, G.shockwaves.length);
+}
+assert(peakVehChroma > 0.5, `Expected vehicle detonation chromaPulse > 0.5, got ${peakVehChroma}`);
+assert(peakVehShockwaves >= 1, `Expected vehicle detonation shockwave, got ${peakVehShockwaves}`);
+api.stepFrames(35);
+assert(G.chromaPulse === 0, `Expected vehicle chromaPulse to decay to 0, got ${G.chromaPulse}`);
+assert(G.shockwaves.length === 0, `Expected vehicle shockwaves to decay to 0, got ${G.shockwaves.length}`);
+
+// 12d. #scanlines Overlay Sync Guard & Toggle
+const prevGetElementById = globalThis.document.getElementById;
+const mockScanlines = { style: { display: 'initial' } };
+globalThis.document.getElementById = (id) => (id === 'scanlines' ? mockScanlines : makeMockCanvas(512, 288));
+syncScanlinesOverlay('FULL', false);
+assert(mockScanlines.style.display === '', 'Canvas2D FULL should show #scanlines');
+syncScanlinesOverlay('CLEAN', false);
+assert(mockScanlines.style.display === 'none', 'Canvas2D CLEAN should hide #scanlines');
+syncScanlinesOverlay('RAW', false);
+assert(mockScanlines.style.display === 'none', 'Canvas2D RAW should hide #scanlines');
+syncScanlinesOverlay('FULL', true);
+assert(mockScanlines.style.display === 'none', 'WebGL2 FULL should hide CSS #scanlines');
+globalThis.document.getElementById = prevGetElementById;
+
+// 12e. Shockwave Clamping & NaN Resilience
+for (let i = 0; i < 6; i++) {
+  G.shockwaves.push({
+    x: G.camX + 120 + i * 30,
+    y: 160,
+    r: 24,
+    maxR: 120,
+    life: 0.3,
+    maxLife: 0.4,
+    radial: true,
+    strength: 0.9
+  });
+}
+G.shockwaves.push({ x: Number.NaN, y: Number.NaN, r: Number.NaN, maxR: 100, life: 0.3, radial: true });
+const clampedSw = collectFrameShockwaves(G);
+assertValidShockwavePack(clampedSw, 'clamped-shockwaves');
+assert(clampedSw.count === MAX_SHOCKWAVES, `Expected shockwave clamp to ${MAX_SHOCKWAVES}, got ${clampedSw.count}`);
+G.shockwaves.length = 0;
+
+// 12f. ditherBand transform-safe drawImage & headless fallback
+{
+  const targetCalls = [];
+  const targetCtx = {
+    fillStyle: '',
+    fillRect(x, y, w, h) {
+      targetCalls.push({ op: 'fillRect', x, y, w, h, fill: this.fillStyle });
+    },
+    drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh) {
+      targetCalls.push({ op: 'drawImage', img, sx, sy, sw, sh, dx, dy, dw, dh });
+    },
+    getImageData() {
+      throw new Error('ditherBand must not call getImageData on target context');
+    },
+    putImageData() {
+      throw new Error('ditherBand must not call putImageData on target context');
+    }
+  };
+
+  ditherBand(targetCtx, 10, 242, 100, 46, '#1b4965', '#0d1b2a');
+  assert(
+    targetCalls.length === 2 && targetCalls.every((c) => c.op === 'fillRect'),
+    'Expected ditherBand headless fallback to use fillRect without getImageData/putImageData'
+  );
+
+  targetCalls.length = 0;
+  let offscreenCreates = 0;
+  const prevCreateElement = globalThis.document.createElement;
+  globalThis.document.createElement = () => {
+    offscreenCreates += 1;
+    const canvas = {
+      width: 0,
+      height: 0,
+      lastPut: null,
+      getContext() {
+        return {
+          imageSmoothingEnabled: false,
+          createImageData(w, h) {
+            return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+          },
+          putImageData(img) {
+            canvas.lastPut = img;
+          }
+        };
+      }
+    };
+    return canvas;
+  };
+  try {
+    ditherBand(targetCtx, 128, 242, 160, 46, '#1b4965', '#0d1b2a');
+    assert(offscreenCreates === 1, `Expected 1 cached offscreen tile creation, got ${offscreenCreates}`);
+    assert(targetCalls.length === 3, `Expected 3 drawImage slices for width 160, got ${targetCalls.length}`);
+    assert(targetCalls.every((c) => c.op === 'drawImage' && c.dy === 242 && c.dh === 46), 'Expected drawImage at y=242, h=46');
+    const cachedImg = targetCalls[0].img.lastPut;
+    assert(cachedImg && cachedImg.data[0] === 0x1b && cachedImg.data[1] === 0x49 && cachedImg.data[2] === 0x65, 'Expected colA at top row');
+    const lastRowOffset = (45 * 64) * 4;
+    assert(cachedImg.data[lastRowOffset] === 0x0d && cachedImg.data[lastRowOffset + 1] === 0x1b && cachedImg.data[lastRowOffset + 2] === 0x2a, 'Expected colB at bottom row');
+
+    targetCalls.length = 0;
+    ditherBand(targetCtx, 0, 242, 64, 46, '#1b4965', '#0d1b2a');
+    assert(offscreenCreates === 1, 'Expected ditherBand cache hit to reuse tile without creating another canvas');
+    assert(targetCalls.length === 1 && targetCalls[0].op === 'drawImage', 'Expected cached single drawImage slice');
+  } finally {
+    globalThis.document.createElement = prevCreateElement;
+  }
+}
+
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets & dynamic lighting verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves & chromaPulse verified.`
 );

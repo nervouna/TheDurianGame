@@ -1,5 +1,13 @@
 import { G } from '../core/state.js';
-import { MAX_LIGHTS, getBiomeAtmosphere } from './lights.js';
+import {
+  MAX_LIGHTS,
+  MAX_SHOCKWAVES,
+  getBiomeAtmosphere,
+  computeWaterRegion,
+  collectFrameShockwaves
+} from './lights.js';
+
+export { computeWaterRegion } from './lights.js';
 
 export const OFFSCREEN_WIDTH = 1024;
 export const OFFSCREEN_HEIGHT = 576;
@@ -28,6 +36,7 @@ precision highp float;
 precision highp int;
 
 const int MAX_LIGHTS = 32;
+const int MAX_SHOCKWAVES = 4;
 
 uniform sampler2D uSceneTex;
 uniform sampler2D uUiTex;
@@ -48,6 +57,11 @@ uniform float uBloomStrength;
 uniform int uAtmoMode;
 uniform vec3 uAtmoColor;
 uniform float uAtmoStrength;
+
+uniform vec4 uWaterRegion;
+uniform int uShockwaveCount;
+uniform vec4 uShockwaves[MAX_SHOCKWAVES];
+uniform float uChromaPulse;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -132,19 +146,96 @@ vec3 softShoulder(vec3 col) {
   return base + 0.16 * (over / (vec3(0.16) + over));
 }
 
+vec2 distortShockwaves(vec2 uv, float aspectY) {
+  vec2 totalOffset = vec2(0.0);
+  int swCount = clamp(uShockwaveCount, 0, MAX_SHOCKWAVES);
+  for (int i = 0; i < MAX_SHOCKWAVES; i++) {
+    if (i >= swCount) break;
+    vec4 sw = uShockwaves[i];
+    vec2 delta = vec2(uv.x - sw.x, (uv.y - sw.y) * aspectY);
+    float dist = length(delta);
+    float radius = max(sw.z, 0.001);
+    float band = 0.038;
+    float ringDist = dist - radius;
+    if (abs(ringDist) < band && dist > 0.0005) {
+      float wave = 1.0 - abs(ringDist) / band;
+      float pulse = sin((ringDist / band) * 3.14159265);
+      vec2 dir = delta / dist;
+      vec2 uvDir = vec2(dir.x, dir.y / max(aspectY, 0.001));
+      totalOffset += uvDir * (pulse * wave * 0.014 * sw.w);
+    }
+  }
+  return clamp(uv + totalOffset, vec2(0.0), vec2(1.0));
+}
+
+vec3 applyWaterReflection(vec2 sampleUv, vec3 sceneRgb, vec3 centerRgb) {
+  if (uWaterRegion.w < 0.5) {
+    return sceneRgb;
+  }
+  float seaStartUV = uWaterRegion.x;
+  float seaEndUV = uWaterRegion.y;
+  float waterTopUV = uWaterRegion.z;
+  if (sampleUv.x < seaStartUV || sampleUv.x > seaEndUV || sampleUv.y <= waterTopUV) {
+    return sceneRgb;
+  }
+  bool isWater = (centerRgb.b - centerRgb.r > 0.095) &&
+                 (centerRgb.b - centerRgb.g > 0.02) &&
+                 (centerRgb.b < 0.82);
+  if (!isWater) {
+    return sceneRgb;
+  }
+
+  float depth = clamp((sampleUv.y - waterTopUV) / max(1.0 - waterTopUV, 0.001), 0.0, 1.0);
+  float pixelY = floor(sampleUv.y * 288.0) / 288.0;
+  float waveRow = pixelY * 288.0;
+  float ripple = sin(waveRow * 0.65 - uTime * 5.2 + uCamX * 0.03) * 0.0045
+               + sin(waveRow * 1.35 + uTime * 8.1 - sampleUv.x * 18.0) * 0.0022;
+  float rippleAmp = 0.35 + 0.65 * depth;
+
+  float mirroredY = waterTopUV - (pixelY - waterTopUV) * 1.80;
+  vec2 reflectUv = vec2(
+    clamp(sampleUv.x + ripple * rippleAmp, 0.0, 1.0),
+    clamp(mirroredY, 0.0, waterTopUV)
+  );
+  vec3 reflected = texture(uSceneTex, reflectUv).rgb;
+
+  vec3 deepWaterTint = mix(vec3(0.08, 0.30, 0.44), vec3(0.03, 0.10, 0.20), depth);
+  vec3 tintedReflect = reflected * vec3(0.56, 0.82, 0.96) + deepWaterTint * 0.20;
+  float reflectStrength = (1.0 - smoothstep(0.06, 0.96, depth)) * 0.58;
+
+  float glintPhase = sampleUv.x * 56.0 + uCamX * 0.109375 + uTime * 3.2 + sin(waveRow * 0.85 - uTime * 4.0) * 1.6;
+  float glint = smoothstep(0.90, 0.99, sin(glintPhase)) * (1.0 - depth * 0.72);
+  vec3 glintColor = uAtmoMode == 0 ? vec3(1.0, 0.80, 0.42) : vec3(0.54, 0.90, 1.0);
+
+  vec3 waterOut = mix(sceneRgb, tintedReflect, reflectStrength) + glintColor * (glint * 0.22);
+  return clamp(waterOut, 0.0, 1.0);
+}
+
 void main() {
-  vec4 sceneColor = texture(uSceneTex, vUv);
   vec4 uiColor = texture(uUiTex, vUv);
 
   if (uFxPreset == 0) {
-    vec3 rawComposite = sceneColor.rgb * (1.0 - uiColor.a) + uiColor.rgb;
+    vec4 rawScene = texture(uSceneTex, vUv);
+    vec3 rawComposite = rawScene.rgb * (1.0 - uiColor.a) + uiColor.rgb;
     fragColor = vec4(rawComposite, 1.0);
     return;
   }
 
-  vec2 logicalGrid = vec2(512.0, 288.0);
-  vec2 lightUv = (floor(vUv * logicalGrid) + 0.5) / logicalGrid;
   float aspectY = uSceneResolution.y / max(uSceneResolution.x, 1.0);
+  vec2 sampleUv = distortShockwaves(vUv, aspectY);
+  vec4 sceneCenter = texture(uSceneTex, sampleUv);
+  vec3 sceneRgb = sceneCenter.rgb;
+
+  if (uChromaPulse > 0.001) {
+    vec2 chromaShift = ((sampleUv - vec2(0.5)) * 0.0085 + vec2(0.0035, 0.0)) * clamp(uChromaPulse, 0.0, 1.0);
+    sceneRgb.r = texture(uSceneTex, clamp(sampleUv + chromaShift, vec2(0.0), vec2(1.0))).r;
+    sceneRgb.b = texture(uSceneTex, clamp(sampleUv - chromaShift, vec2(0.0), vec2(1.0))).b;
+  }
+
+  sceneRgb = applyWaterReflection(sampleUv, sceneRgb, sceneCenter.rgb);
+
+  vec2 logicalGrid = vec2(512.0, 288.0);
+  vec2 lightUv = (floor(sampleUv * logicalGrid) + 0.5) / logicalGrid;
 
   vec3 lightAccum = vec3(0.0);
   int count = clamp(uLightCount, 0, MAX_LIGHTS);
@@ -157,14 +248,24 @@ void main() {
   }
 
   vec3 ambient = uAmbientTint * clamp(uShadowFloor, 0.55, 0.95);
-  vec3 litScene = sceneColor.rgb * (ambient + lightAccum * 0.88) + lightAccum * 0.08;
+  vec3 litScene = sceneRgb * (ambient + lightAccum * 0.88) + lightAccum * 0.08;
 
   vec2 texel = 1.0 / max(uSceneResolution, vec2(1.0));
-  vec3 bloom = sampleSelectiveBloom(vUv, texel);
+  vec3 bloom = sampleSelectiveBloom(sampleUv, texel);
   vec3 atmo = computeAtmosphere(lightUv);
 
   vec3 shaded = softShoulder(litScene + bloom * uBloomStrength + atmo);
   vec3 composited = shaded * (1.0 - uiColor.a) + uiColor.rgb;
+
+  if (uFxPreset == 2) {
+    float scanLine = mod(floor(vUv.y * (uSceneResolution.y * 0.5)), 2.0);
+    float scanFactor = mix(1.0, 0.88, scanLine);
+    vec2 vigDelta = vUv - vec2(0.5);
+    float vigDist = dot(vigDelta, vigDelta);
+    float vignette = clamp(1.0 - vigDist * 0.42, 0.78, 1.0);
+    composited *= scanFactor * vignette;
+  }
+
   fragColor = vec4(clamp(composited, 0.0, 1.0), 1.0);
 }
 `;
@@ -173,6 +274,16 @@ export function normalizeFxPreset(preset, fallback = 'FULL') {
   if (typeof preset !== 'string') return fallback;
   const upper = preset.trim().toUpperCase();
   return FX_PRESETS.includes(upper) ? upper : fallback;
+}
+
+export function syncScanlinesOverlay(preset, webglActive) {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') {
+    return;
+  }
+  const el = document.getElementById('scanlines');
+  if (!el || !el.style) return;
+  const showCssScanlines = !webglActive && normalizeFxPreset(preset, 'FULL') === 'FULL';
+  el.style.display = showCssScanlines ? '' : 'none';
 }
 
 function createOffscreenSurface(width, height) {
@@ -415,6 +526,56 @@ function uploadLightingUniforms(gl, getUniformLocation, frameParams, lightCount,
   }
 }
 
+function uploadPostFxUniforms(
+  gl,
+  getUniformLocation,
+  waterRegion,
+  shockwaves,
+  chromaPulse,
+  preset,
+  stagingShockwaves
+) {
+  const uWaterRegion = getUniformLocation('uWaterRegion');
+  const uShockwaveCount = getUniformLocation('uShockwaveCount');
+  const uChromaPulse = getUniformLocation('uChromaPulse');
+
+  if (preset === 'RAW') {
+    if (uWaterRegion !== null) {
+      gl.uniform4f(uWaterRegion, 0, 0, waterRegion.waterTopUV ?? 0.84, 0);
+    }
+    if (uShockwaveCount !== null) gl.uniform1i(uShockwaveCount, 0);
+    if (uChromaPulse !== null) gl.uniform1f(uChromaPulse, 0);
+    return;
+  }
+
+  if (uWaterRegion !== null) {
+    gl.uniform4f(
+      uWaterRegion,
+      waterRegion.seaStartUV ?? 0,
+      waterRegion.seaEndUV ?? 0,
+      waterRegion.waterTopUV ?? 0.84,
+      waterRegion.waterActive ?? 0
+    );
+  }
+
+  const swCount = Math.max(0, Math.min(MAX_SHOCKWAVES, shockwaves?.count ?? 0));
+  if (uShockwaveCount !== null) {
+    gl.uniform1i(uShockwaveCount, swCount);
+  }
+  if (swCount > 0 && shockwaves?.data) {
+    const uShockwaves = getArrayUniformLocation(getUniformLocation, 'uShockwaves');
+    if (uShockwaves !== null) {
+      gl.uniform4fv(
+        uShockwaves,
+        resolveFloatBuffer(shockwaves.data, stagingShockwaves, MAX_SHOCKWAVES * 4)
+      );
+    }
+  }
+  if (uChromaPulse !== null) {
+    gl.uniform1f(uChromaPulse, chromaPulse);
+  }
+}
+
 export function createRenderPipeline(displayCanvas, options = {}) {
   const offScene = createOffscreenSurface(OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT);
   const offUi = createOffscreenSurface(OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT);
@@ -424,6 +585,9 @@ export function createRenderPipeline(displayCanvas, options = {}) {
   let displayHeight = Math.max(1, Number(displayCanvas?.height) || OFFSCREEN_HEIGHT);
   let currentPreset = normalizeFxPreset(G.fxPreset, 'FULL');
   let lastLightCount = 0;
+  let lastShockwaveCount = 0;
+  let lastChromaPulse = 0;
+  let lastWaterRegion = computeWaterRegion(G.currentBiome, G.camX);
   G.fxPreset = currentPreset;
 
   const stagingLights = {
@@ -431,10 +595,12 @@ export function createRenderPipeline(displayCanvas, options = {}) {
     colors: new Float32Array(MAX_LIGHTS * 3),
     params: new Float32Array(MAX_LIGHTS * 2)
   };
+  const stagingShockwaves = new Float32Array(MAX_SHOCKWAVES * 4);
 
   const glState = hasOffscreen ? initWebGL2(displayCanvas, options) : null;
   const webglAvailable = Boolean(glState);
   const backend = webglAvailable ? 'webgl2' : 'canvas2d';
+  syncScanlinesOverlay(currentPreset, webglAvailable);
 
   let displayCtx = null;
   if (!webglAvailable && displayCanvas && typeof displayCanvas.getContext === 'function') {
@@ -452,6 +618,7 @@ export function createRenderPipeline(displayCanvas, options = {}) {
   function setPreset(preset) {
     currentPreset = normalizeFxPreset(preset, currentPreset);
     G.fxPreset = currentPreset;
+    syncScanlinesOverlay(currentPreset, webglAvailable);
     return currentPreset;
   }
 
@@ -466,7 +633,10 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       width: displayWidth,
       height: displayHeight,
       webglAvailable,
-      lastLightCount
+      lastLightCount,
+      lastShockwaveCount,
+      lastChromaPulse,
+      waterRegion: { ...lastWaterRegion }
     };
   }
 
@@ -496,6 +666,20 @@ export function createRenderPipeline(displayCanvas, options = {}) {
         ? Math.floor(Number(frameParams.lights.count))
         : 0;
     lastLightCount = Math.max(0, Math.min(MAX_LIGHTS, rawLightCount));
+
+    const camXVal = Number(frameParams?.camX ?? G.camX ?? 0);
+    const biomeVal = frameParams?.biome ?? G.currentBiome;
+    const waterRegion = frameParams?.waterRegion || computeWaterRegion(biomeVal, Number.isFinite(camXVal) ? camXVal : 0);
+    lastWaterRegion = waterRegion;
+
+    const shockwaves = frameParams?.shockwaves || collectFrameShockwaves(G);
+    const rawSwCount = Number.isFinite(Number(shockwaves?.count))
+      ? Math.floor(Number(shockwaves.count))
+      : 0;
+    lastShockwaveCount = Math.max(0, Math.min(MAX_SHOCKWAVES, rawSwCount));
+
+    const rawChroma = Number(frameParams?.chromaPulse ?? G.chromaPulse ?? 0);
+    lastChromaPulse = Number.isFinite(rawChroma) ? Math.min(1, Math.max(0, rawChroma)) : 0;
 
     if (glState) {
       const { gl, program, vao, sceneTex, uiTex, getUniformLocation } = glState;
@@ -532,6 +716,15 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       if (uFxPreset !== null) gl.uniform1i(uFxPreset, PRESET_CODES[currentPreset] ?? PRESET_CODES.FULL);
 
       uploadLightingUniforms(gl, getUniformLocation, frameParams, lastLightCount, currentPreset, stagingLights);
+      uploadPostFxUniforms(
+        gl,
+        getUniformLocation,
+        waterRegion,
+        shockwaves,
+        lastChromaPulse,
+        currentPreset,
+        stagingShockwaves
+      );
 
       if (typeof options.applyUniforms === 'function') {
         options.applyUniforms(gl, glState, frameParams, {

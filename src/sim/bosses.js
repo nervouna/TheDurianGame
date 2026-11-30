@@ -1,4 +1,4 @@
-import { G, GRAVITY, triggerAchievement, addShake, rng } from '../core/state.js';
+import { G, GRAVITY, triggerAchievement, addShake, addChromaPulse, rng } from '../core/state.js';
 import { GROUND_Y, CAMPAIGN_STAGES } from '../world.js';
 import { DIFFICULTIES, writeSaveData } from '../progression.js';
 import { sfx } from '../audio.js';
@@ -6,7 +6,8 @@ import {
   spawnParticles,
   spawnSNKExplosion,
   spawnDebris,
-  spawnPickup
+  spawnPickup,
+  spawnShockwave
 } from './props.js';
 import { spawnEnemy } from './enemies.js';
 import { openKopitiamShop } from './menus.js';
@@ -15,10 +16,12 @@ export function checkBossPhaseTransition(e) {
   if (e.type === 'boss_emperor' && !e.emperorMutatedAnnounced && e.hp < e.maxHp * 0.65) {
     e.emperorMutatedAnnounced = true;
     addShake(10, 0.5);
+    addChromaPulse(0.85);
     G.bannerText = '佐贡偷吃黑刺榴莲上火变异!! JELAK MUTATION!!';
     G.bannerTimer = 3.2;
     sfx.announce('DANGER! EMPEROR MUTATED!', 0.62, 1.05);
     spawnSNKExplosion(e.x, e.y, 5, 34, 1.2, 'thermobaric');
+    spawnShockwave(e.x, e.y - 18, 165, 0.5, '#ff006e', 0.95);
   }
 }
 
@@ -100,7 +103,9 @@ export function updateBossAI(e, dt, slowMult) {
 export function handleBossVictory(e) {
   sfx.explosion(true);
   addShake(14, 0.95);
+  addChromaPulse(1.0);
   spawnSNKExplosion(e.x, e.y, 11, 52, 1.5, 'thermobaric');
+  spawnShockwave(e.x, e.y - 24, 210, 0.65, '#ffbe0b', 1.0);
   spawnDebris(e.x, e.y, 'rivet', 14);
   spawnParticles(e.x, e.y, 65, ['#ffbe0b', '#ff006e', '#a3e635', '#ffffff'], 50, 260, 200, 4);
 

@@ -181,17 +181,32 @@ export function drawHUD(ctx, gs) {
     ctx.textAlign = 'left';
   }
 
-  // 7. Live Achievement Unlock Toast (with Pixel Trophy!)
-  if (gs.toastTimer > 0 && gs.toastText) {
-    pxRect(ctx, 130, 238, 252, 22, 'rgba(22, 42, 28, 0.95)');
-    pxRect(ctx, 130, 238, 252, 2, '#ffd166');
-    drawPixelTrophy(ctx, 140, 244, true);
-    ctx.fillStyle = '#ffd166';
-    ctx.font = 'bold 8px "Noto Sans SC", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(`勋章解锁: ${gs.toastText} (+1 星章)`, W / 2 + 6, 252);
-    ctx.textAlign = 'left';
+  // 7. Live Achievement Unlock / FX Preset Toast
+  if (gs.state === 'playing') {
+    drawToast(ctx, gs);
   }
+}
+
+function drawToast(ctx, gs) {
+  if (!(gs.toastTimer > 0 && gs.toastText)) return;
+  if (gs.toastText.startsWith('FX:')) {
+    pxRect(ctx, W / 2 - 58, 240, 116, 18, 'rgba(16, 12, 28, 0.94)');
+    pxRect(ctx, W / 2 - 58, 240, 116, 2, '#72efdd');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gs.toastText, W / 2, 252);
+    ctx.textAlign = 'left';
+    return;
+  }
+  pxRect(ctx, 130, 238, 252, 22, 'rgba(22, 42, 28, 0.95)');
+  pxRect(ctx, 130, 238, 252, 2, '#ffd166');
+  drawPixelTrophy(ctx, 140, 244, true);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 8px "Noto Sans SC", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`勋章解锁: ${gs.toastText} (+1 星章)`, W / 2 + 6, 252);
+  ctx.textAlign = 'left';
 }
 
 export function drawOverlay(ctx, gs) {
@@ -205,6 +220,7 @@ export function drawOverlay(ctx, gs) {
   else if (gs.state === 'paused') drawPauseOverlay(ctx, gs);
   else if (gs.state === 'victory') drawVictoryScreen(ctx, gs);
   else if (gs.state === 'gameover') drawGameOverScreen(ctx, gs);
+  drawToast(ctx, gs);
 }
 
 function drawTitleScreen(ctx, gs) {
