@@ -3,37 +3,37 @@
 // bio-poison, and 6-variety Durian color variants once at startup for locked 60 FPS!
 
 const BG_MANIFEST = {
-  georgetown: './assets/bg/bg_georgetown.jpg?v=5',
-  penang_hill: './assets/bg/bg_kekloksi.jpg?v=5',
-  bayan_lepas: './assets/bg/bg_bayanlepas.jpg?v=5',
-  ferry_strait: './assets/bg/bg_ferrystrait.jpg?v=5',
-  balik_pulau: './assets/bg/bg_balikpulau.jpg?v=5'
+  georgetown: './assets/bg/bg_georgetown.jpg',
+  penang_hill: './assets/bg/bg_kekloksi.jpg',
+  bayan_lepas: './assets/bg/bg_bayanlepas.jpg',
+  ferry_strait: './assets/bg/bg_ferrystrait.jpg',
+  balik_pulau: './assets/bg/bg_balikpulau.jpg'
 };
 
 const SPRITE_MANIFEST = {
-  hero_ah_keong: './assets/sprites/hero_ah_keong.png?v=5',
-  hero_mei_ling: './assets/sprites/hero_mei_ling.png?v=5',
-  hero_anand: './assets/sprites/hero_anand.png?v=5',
-  pow_uncle: './assets/sprites/pow_uncle.png?v=5',
-  vehicle_trishaw: './assets/sprites/vehicle_trishaw.png?v=5',
-  vehicle_wokmech: './assets/sprites/vehicle_wokmech.png?v=5',
-  durian_head: './assets/sprites/durian_head.png?v=5',
-  prop_hawker_cart: './assets/sprites/prop_hawker_cart.png?v=5',
-  prop_trishaw_decor: './assets/sprites/prop_trishaw_decor.png?v=5',
-  prop_durian_tree: './assets/sprites/prop_durian_tree.png?v=5',
-  enemy_mars_grunt: './assets/sprites/enemy_mars_grunt.png?v=5',
-  enemy_ufo: './assets/sprites/enemy_ufo.png?v=5',
-  enemy_crab_mech: './assets/sprites/enemy_crab_mech.png?v=5',
-  enemy_shield_brute: './assets/sprites/enemy_shield_brute.png?v=5',
-  enemy_jetpack: './assets/sprites/enemy_jetpack.png?v=5',
-  enemy_mortar_bug: './assets/sprites/enemy_mortar_bug.png?v=5',
-  enemy_jelly: './assets/sprites/enemy_jelly.png?v=5',
-  enemy_drone: './assets/sprites/enemy_drone.png?v=5',
-  boss_kraken: './assets/sprites/boss_kraken.png?v=5',
-  boss_naga: './assets/sprites/boss_naga.png?v=5',
-  boss_wafer: './assets/sprites/boss_wafer.png?v=5',
-  boss_leviathan: './assets/sprites/boss_leviathan.png?v=5',
-  boss_emperor: './assets/sprites/boss_emperor.png?v=5'
+  hero_ah_keong: './assets/sprites/hero_ah_keong.png',
+  hero_mei_ling: './assets/sprites/hero_mei_ling.png',
+  hero_anand: './assets/sprites/hero_anand.png',
+  pow_uncle: './assets/sprites/pow_uncle.png',
+  vehicle_trishaw: './assets/sprites/vehicle_trishaw.png',
+  vehicle_wokmech: './assets/sprites/vehicle_wokmech.png',
+  durian_head: './assets/sprites/durian_head.png',
+  prop_hawker_cart: './assets/sprites/prop_hawker_cart.png',
+  prop_trishaw_decor: './assets/sprites/prop_trishaw_decor.png',
+  prop_durian_tree: './assets/sprites/prop_durian_tree.png',
+  enemy_mars_grunt: './assets/sprites/enemy_mars_grunt.png',
+  enemy_ufo: './assets/sprites/enemy_ufo.png',
+  enemy_crab_mech: './assets/sprites/enemy_crab_mech.png',
+  enemy_shield_brute: './assets/sprites/enemy_shield_brute.png',
+  enemy_jetpack: './assets/sprites/enemy_jetpack.png',
+  enemy_mortar_bug: './assets/sprites/enemy_mortar_bug.png',
+  enemy_jelly: './assets/sprites/enemy_jelly.png',
+  enemy_drone: './assets/sprites/enemy_drone.png',
+  boss_kraken: './assets/sprites/boss_kraken.png',
+  boss_naga: './assets/sprites/boss_naga.png',
+  boss_wafer: './assets/sprites/boss_wafer.png',
+  boss_leviathan: './assets/sprites/boss_leviathan.png',
+  boss_emperor: './assets/sprites/boss_emperor.png'
 };
 
 export const hdAssets = {

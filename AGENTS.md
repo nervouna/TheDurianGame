@@ -41,11 +41,10 @@ Run every check below before opening or accepting a PR:
 
 ```bash
 python3 scripts/verify.py
-for f in src/*.js scripts/*.mjs; do node --check "$f"; done
+find src -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+for f in scripts/*.mjs; do node --check "$f"; done
 node scripts/smoke-test.mjs
 ```
-
-Note: When `src/` gains subdirectories in M1, update `scripts/verify.py`, `.github/workflows/ci.yml`, and the syntax-check command above to check `src/**/*.js` recursively.
 
 To inspect the game live in a browser:
 

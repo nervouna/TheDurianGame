@@ -1,5 +1,5 @@
 // Neo-Geo / Arcade style Web Audio synthesizer + Metal Slug voice stingers + BGM hook
-import { ArcadeBGM } from './bgm.js?v=5';
+import { ArcadeBGM } from './bgm.js';
 
 class ArcadeAudio {
   constructor() {

@@ -14,8 +14,8 @@ import {
   ditherBand,
   shadedBall,
   shadedCylinder
-} from './pixel_engine.js?v=5';
-import { hdAssets } from './assets.js?v=5';
+} from './pixel_engine.js';
+import { hdAssets } from './assets.js';
 
 let envCache = null;
 
