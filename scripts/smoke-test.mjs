@@ -108,6 +108,7 @@ const {
   computeWaterRegion: pipelineComputeWaterRegion,
   syncScanlinesOverlay
 } = await import('../src/render/webgl_pipeline.js');
+const { ditherBand } = await import('../src/pixel_engine.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -682,6 +683,73 @@ const clampedSw = collectFrameShockwaves(G);
 assertValidShockwavePack(clampedSw, 'clamped-shockwaves');
 assert(clampedSw.count === MAX_SHOCKWAVES, `Expected shockwave clamp to ${MAX_SHOCKWAVES}, got ${clampedSw.count}`);
 G.shockwaves.length = 0;
+
+// 12f. ditherBand transform-safe drawImage & headless fallback
+{
+  const targetCalls = [];
+  const targetCtx = {
+    fillStyle: '',
+    fillRect(x, y, w, h) {
+      targetCalls.push({ op: 'fillRect', x, y, w, h, fill: this.fillStyle });
+    },
+    drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh) {
+      targetCalls.push({ op: 'drawImage', img, sx, sy, sw, sh, dx, dy, dw, dh });
+    },
+    getImageData() {
+      throw new Error('ditherBand must not call getImageData on target context');
+    },
+    putImageData() {
+      throw new Error('ditherBand must not call putImageData on target context');
+    }
+  };
+
+  ditherBand(targetCtx, 10, 242, 100, 46, '#1b4965', '#0d1b2a');
+  assert(
+    targetCalls.length === 2 && targetCalls.every((c) => c.op === 'fillRect'),
+    'Expected ditherBand headless fallback to use fillRect without getImageData/putImageData'
+  );
+
+  targetCalls.length = 0;
+  let offscreenCreates = 0;
+  const prevCreateElement = globalThis.document.createElement;
+  globalThis.document.createElement = () => {
+    offscreenCreates += 1;
+    const canvas = {
+      width: 0,
+      height: 0,
+      lastPut: null,
+      getContext() {
+        return {
+          imageSmoothingEnabled: false,
+          createImageData(w, h) {
+            return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+          },
+          putImageData(img) {
+            canvas.lastPut = img;
+          }
+        };
+      }
+    };
+    return canvas;
+  };
+  try {
+    ditherBand(targetCtx, 128, 242, 160, 46, '#1b4965', '#0d1b2a');
+    assert(offscreenCreates === 1, `Expected 1 cached offscreen tile creation, got ${offscreenCreates}`);
+    assert(targetCalls.length === 3, `Expected 3 drawImage slices for width 160, got ${targetCalls.length}`);
+    assert(targetCalls.every((c) => c.op === 'drawImage' && c.dy === 242 && c.dh === 46), 'Expected drawImage at y=242, h=46');
+    const cachedImg = targetCalls[0].img.lastPut;
+    assert(cachedImg && cachedImg.data[0] === 0x1b && cachedImg.data[1] === 0x49 && cachedImg.data[2] === 0x65, 'Expected colA at top row');
+    const lastRowOffset = (45 * 64) * 4;
+    assert(cachedImg.data[lastRowOffset] === 0x0d && cachedImg.data[lastRowOffset + 1] === 0x1b && cachedImg.data[lastRowOffset + 2] === 0x2a, 'Expected colB at bottom row');
+
+    targetCalls.length = 0;
+    ditherBand(targetCtx, 0, 242, 64, 46, '#1b4965', '#0d1b2a');
+    assert(offscreenCreates === 1, 'Expected ditherBand cache hit to reuse tile without creating another canvas');
+    assert(targetCalls.length === 1 && targetCalls[0].op === 'drawImage', 'Expected cached single drawImage slice');
+  } finally {
+    globalThis.document.createElement = prevCreateElement;
+  }
+}
 
 console.log(
   `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves & chromaPulse verified.`

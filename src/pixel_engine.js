@@ -76,26 +76,74 @@ export function dot(cx, x, y, col) {
   cx.fillRect(Math.round(x), Math.round(y), 1, 1);
 }
 
-// Draw a Bayer-dithered gradient band onto a canvas context
-export function ditherBand(cx, x, y, w, h, colA, colB) {
-  if (w <= 0 || h <= 0) return;
+const DITHER_TILE_W = 64;
+const DITHER_CACHE_MAX = 64;
+const ditherTileCache = new Map();
+
+function getDitherTile(h, colA, colB) {
+  const key = `${h}|${colA}|${colB}`;
+  if (ditherTileCache.has(key)) {
+    const cached = ditherTileCache.get(key);
+    ditherTileCache.delete(key);
+    ditherTileCache.set(key, cached);
+    return cached;
+  }
+
+  const { c, cx } = createPixCanvas(DITHER_TILE_W, h);
+  if (!cx || typeof cx.createImageData !== 'function' || typeof cx.putImageData !== 'function') {
+    return null;
+  }
+
   const [r1, g1, b1] = hexToRgb(colA);
   const [r2, g2, b2] = hexToRgb(colB);
-  const img = cx.getImageData(x, y, w, h);
+  const img = cx.createImageData(DITHER_TILE_W, h);
   const d = img.data;
   for (let py = 0; py < h; py++) {
     const t = h <= 1 ? 0.5 : py / (h - 1);
-    for (let px0 = 0; px0 < w; px0++) {
+    for (let px0 = 0; px0 < DITHER_TILE_W; px0++) {
       const threshold = (BAYER4[py & 3][px0 & 3] + 0.5) / 16;
       const useB = t > threshold;
-      const i = (py * w + px0) * 4;
+      const i = (py * DITHER_TILE_W + px0) * 4;
       d[i] = useB ? r2 : r1;
       d[i + 1] = useB ? g2 : g1;
       d[i + 2] = useB ? b2 : b1;
       d[i + 3] = 255;
     }
   }
-  cx.putImageData(img, x, y);
+  cx.putImageData(img, 0, 0);
+
+  if (ditherTileCache.size >= DITHER_CACHE_MAX) {
+    const oldestKey = ditherTileCache.keys().next().value;
+    ditherTileCache.delete(oldestKey);
+  }
+  ditherTileCache.set(key, c);
+  return c;
+}
+
+// Draw a Bayer-dithered gradient band onto a canvas context via cached 1x offscreen tile
+export function ditherBand(cx, x, y, w, h, colA, colB) {
+  const ix = Math.round(x);
+  const iy = Math.round(y);
+  const iw = Math.round(w);
+  const ih = Math.round(h);
+  if (iw <= 0 || ih <= 0) return;
+
+  const tile = typeof document !== 'undefined' ? getDitherTile(ih, colA, colB) : null;
+  if (!tile) {
+    const topH = Math.ceil(ih / 2);
+    cx.fillStyle = colA;
+    cx.fillRect(ix, iy, iw, topH);
+    if (ih > topH) {
+      cx.fillStyle = colB;
+      cx.fillRect(ix, iy + topH, iw, ih - topH);
+    }
+    return;
+  }
+
+  for (let dx = 0; dx < iw; dx += DITHER_TILE_W) {
+    const sliceW = Math.min(DITHER_TILE_W, iw - dx);
+    cx.drawImage(tile, 0, 0, sliceW, ih, ix + dx, iy, sliceW, ih);
+  }
 }
 
 // Draw a shaded 3D-lit pixel sphere (brains, metal domes, lanterns, explosion puffs, durians!)
