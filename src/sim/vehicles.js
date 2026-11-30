@@ -1,5 +1,14 @@
 import { G, GRAVITY, hasPerk, triggerAchievement, addChromaPulse, addPopup, rng } from '../core/state.js';
-import { getMouseState } from '../core/input.js';
+import {
+  getMouseState,
+  COYOTE_TIME,
+  JUMP_BUFFER_TIME,
+  createJumpBufferState,
+  tickJumpBuffer,
+  hasBufferedJump,
+  canCoyoteJump,
+  consumeBufferedJump
+} from '../core/input.js';
 import { GROUND_Y } from '../world.js';
 import { sfx } from '../audio.js';
 import {
@@ -38,6 +47,9 @@ export function spawnVehicleEntity(def) {
     facing: 1,
     aimAngle: 0,
     onGround: true,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    jumpBuffer: createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME),
     hp: maxHp,
     maxHp,
     fireCd: 0,
@@ -64,6 +76,9 @@ export function ejectFromVehicle(p, detonate = true) {
   p.vy = -275;
   p.onGround = false;
   p.invuln = 1.1;
+  p.coyoteTimer = 0;
+  p.jumpBufferTimer = 0;
+  p.jumpBuffer = createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME);
   if (p.anim) {
     resetHeroAnim(p.anim, p.x, p.y, p.facing, p.heroId);
     p.anim.wasOnGround = false;
@@ -138,27 +153,48 @@ export function updateMountedVehicle(p, dt, controls) {
 
   v.aimAngle = targetAim;
 
-  if (jumpJust) {
-    if (downHeld && v.y < GROUND_Y - 2) {
-      v.dropTimer = 0.22;
-      v.onGround = false;
-    } else if (v.onGround) {
-      v.vy = v.type === 'wok_mech' ? -320 : -250;
-      v.onGround = false;
-      triggerVehicleJumpImpulse(v);
-      sfx.jump();
-    }
+  if (!v.jumpBuffer) {
+    v.jumpBuffer = createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME);
+  }
+  tickJumpBuffer(v.jumpBuffer, v.onGround, jumpJust, dt);
+
+  if (jumpJust && downHeld && v.onGround && v.y < GROUND_Y - 2) {
+    v.dropTimer = 0.22;
+    v.onGround = false;
+    consumeBufferedJump(v.jumpBuffer);
+  } else if (hasBufferedJump(v.jumpBuffer) && canCoyoteJump(v.jumpBuffer, v.onGround)) {
+    v.vy = v.type === 'wok_mech' ? -320 : -250;
+    v.onGround = false;
+    consumeBufferedJump(v.jumpBuffer);
+    triggerVehicleJumpImpulse(v);
+    sfx.jump();
   }
 
+  const wasOnGround = v.onGround;
   const prevVY = v.y;
   v.vy += GRAVITY * dt;
   v.x += v.vx * dt;
   v.y += v.vy * dt;
-  if (!resolvePlatformLanding(v, prevVY, dt) && v.y >= GROUND_Y) {
+  let landed = resolvePlatformLanding(v, prevVY, dt);
+  if (!landed && v.y >= GROUND_Y) {
     v.y = GROUND_Y;
     v.vy = 0;
     v.onGround = true;
+    landed = true;
+  } else if (!landed) {
+    v.onGround = false;
   }
+
+  if (!wasOnGround && landed && hasBufferedJump(v.jumpBuffer) && !downHeld) {
+    v.vy = v.type === 'wok_mech' ? -320 : -250;
+    v.onGround = false;
+    consumeBufferedJump(v.jumpBuffer);
+    triggerVehicleJumpImpulse(v);
+    sfx.jump();
+  }
+
+  v.coyoteTimer = v.jumpBuffer.coyoteTimer;
+  v.jumpBufferTimer = v.jumpBuffer.bufferTimer;
 
   const minX = Math.max(24, G.camX + 22);
   const maxX = G.levelLength - 28;

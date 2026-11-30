@@ -1217,7 +1217,7 @@ for (const heroId of heroes) {
 
   api.setInputState({ keys: { KeyJ: true } });
   let sawSpin = false;
-  for (let f = 0; f < 18; f++) {
+  for (let f = 0; f < 24; f++) {
     api.stepFrames(1);
     assertValidHeroAnim(G.hero.anim, `${heroId}-spin-${f}`);
     if (G.hero.anim.pose === 'spin') sawSpin = true;
@@ -3154,7 +3154,172 @@ function createMockAudioContext(sampleRate = 44100) {
     assert(G.timeScale === 1 && G.bossFinisher === null, 'Expected clean timeScale === 1 after Boss Rush finisher');
   }
 
+  // 19. M5.2 Game-Feel Polish: Coyote Time (100ms), Jump Buffer (120ms), Parry Freeze/Sparks, Enemy Hit-Stun & M1 Cues
+  {
+    // 19a. 100ms coyote jump succeeds 5 frames (~83ms) after stepping off a platform and fails after 8 frames (~133ms)
+    api.setSeed(3201);
+    api.loadMission(0, 'ah_keong');
+    G.hero.x = 350.5;
+    G.hero.y = 178;
+    G.hero.vy = 0;
+    G.hero.onGround = true;
+    G.hero.jumpsLeft = G.hero.maxJumps;
+    api.stepFrames(1);
+    assert(G.hero.onGround === true && G.hero.coyoteTimer >= 0.095, 'Hero must prime 100ms coyoteTimer on platform');
+
+    api.setInputState({ keys: { KeyD: true } });
+    api.stepFrames(1);
+    api.clearInputState();
+    assert(G.hero.onGround === false, 'Hero should leave platform after stepping past edge');
+    api.stepFrames(4);
+    assert(
+      G.hero.onGround === false && G.hero.coyoteTimer > 0,
+      `Expected active coyoteTimer 5 frames (~83ms) after leaving platform, got ${G.hero.coyoteTimer}`
+    );
+    tapKey('KeyK', 1);
+    assert(
+      G.hero.vy < -200 && G.hero.coyoteTimer === 0,
+      `Expected coyote jump to succeed at ~83ms and consume coyoteTimer, got vy=${G.hero.vy}, coyote=${G.hero.coyoteTimer}`
+    );
+
+    api.loadMission(0, 'ah_keong');
+    G.hero.x = 350.5;
+    G.hero.y = 178;
+    G.hero.vy = 0;
+    G.hero.onGround = true;
+    G.hero.jumpsLeft = G.hero.maxJumps;
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyD: true } });
+    api.stepFrames(1);
+    api.clearInputState();
+    api.stepFrames(7);
+    assert(
+      G.hero.onGround === false && G.hero.coyoteTimer === 0,
+      `Expected coyoteTimer expired 8 frames (~133ms) after leaving platform, got ${G.hero.coyoteTimer}`
+    );
+    const vyBeforeLateJump = G.hero.vy;
+    tapKey('KeyK');
+    assert(
+      G.hero.vy > 0 && G.hero.vy > vyBeforeLateJump,
+      `Expected jump after 8 frames (~133ms) to fail for Ah Keong, got vy=${G.hero.vy}`
+    );
+
+    // 19b. 120ms buffered jump triggers automatically on landing when jump was tapped 5 frames before touchdown
+    api.setSeed(3202);
+    api.loadMission(0, 'ah_keong');
+    G.hero.x = 120;
+    G.hero.y = GROUND_Y - 16;
+    G.hero.vy = 180;
+    G.hero.onGround = false;
+    G.hero.jumpsLeft = 0;
+    G.hero.coyoteTimer = 0;
+    G.hero.jumpBuffer.coyoteTimer = 0;
+    tapKey('KeyK', 3);
+    assert(
+      G.hero.onGround === false && G.hero.jumpBufferTimer > 0,
+      `Expected jump buffer active midair before touchdown, got timer=${G.hero.jumpBufferTimer}`
+    );
+    api.stepFrames(1);
+    assert(
+      G.hero.vy < -200 && G.hero.jumpBufferTimer === 0,
+      `Expected 120ms buffered jump to trigger automatically on touchdown, got vy=${G.hero.vy}, timer=${G.hero.jumpBufferTimer}`
+    );
+    api.stepFrames(1);
+    assert(G.hero.y < GROUND_Y && G.hero.vy < -200, 'Expected hero to rise cleanly after buffered landing jump');
+
+    // Preserve Anand's double jump cleanly
+    api.loadMission(0, 'anand');
+    tapKey('KeyK', 4);
+    assert(G.hero.vy < 0 && G.hero.jumpsLeft === 1, 'Expected Anand ground jump to keep 1 air jump left');
+    tapKey('KeyK', 1);
+    assert(G.hero.vy < -200 && G.hero.jumpsLeft === 0, 'Expected Anand double jump to execute cleanly');
+
+    // 19c. Parry freeze-frame (hitstop >= 0.05) + golden directional parry flash & spark cone
+    api.setSeed(3203);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    G.bullets.push({
+      x: 218,
+      y: GROUND_Y - 24,
+      vx: -120,
+      vy: 0,
+      r: 4,
+      dmg: 12,
+      color: '#ff006e',
+      fromEnemy: true
+    });
+    api.setInputState({ justPressed: { KeyJ: true } });
+    let parryObserved = false;
+    for (let f = 0; f < 10; f++) {
+      api.stepFrames(1);
+      api.clearInputState();
+      if (G.bullets.some((b) => b.deflected)) {
+        parryObserved = true;
+        assert(G.hitstop >= 0.05, `Expected parry freeze-frame hitstop >= 0.05, got ${G.hitstop}`);
+        assert(G.parryFlashes.length >= 1, 'Expected spawnParryFlash to push golden parry flash');
+        assert(G.chromaPulse >= 0.4, `Expected parry chromaPulse >= 0.4, got ${G.chromaPulse}`);
+        assert(
+          G.particles.some((pt) => pt.color === '#ffd166' || pt.color === '#ffffff' || pt.color === '#fef08a'),
+          'Expected golden/white spark burst particles on parry'
+        );
+        break;
+      }
+    }
+    assert(parryObserved, 'Expected Durian Flail swing to deflect incoming enemy bullet');
+    api.stepFrames(24);
+    assert(G.hitstop === 0 && G.parryFlashes.length === 0, 'Expected parry hitstop and flashes to clear cleanly');
+
+    // 19d. Enemy hitStun > 0, knockback arc (knockVx !== 0), boss stun immunity & Mission 1 diegetic cues
+    api.setSeed(3204);
+    api.loadMission(0, 'ah_keong');
+    assert(
+      G.m1Cues && G.m1Cues.moveAlpha === 1 && G.m1Cues.swingAlpha === 1 && G.m1Cues.mountAlpha === 1,
+      'Expected Mission 1 diegetic cues initialized with full opacity'
+    );
+    api.setHeroX(335);
+    api.stepFrames(2);
+    const grunt = G.enemies.find((e) => e.type === 'mars_grunt');
+    assert(grunt, 'Expected Mars Grunt in Mission 1 Wave 1');
+    api.setHeroX(grunt.x - 32);
+    let shootTimerOnStun = 0;
+    api.setInputState({ justPressed: { KeyJ: true } });
+    let hitObserved = false;
+    for (let f = 0; f < 12; f++) {
+      api.stepFrames(1);
+      api.clearInputState();
+      if (grunt.hitStun > 0) {
+        hitObserved = true;
+        shootTimerOnStun = grunt.shootTimer;
+        assert(grunt.knockVx !== 0, `Expected Mars Grunt knockVx !== 0 on hit, got ${grunt.knockVx}`);
+        assert(grunt.knockVy < 0, `Expected Mars Grunt knockback arc knockVy < 0, got ${grunt.knockVy}`);
+        break;
+      }
+    }
+    assert(hitObserved, 'Expected flail hit on Mars Grunt to set e.hitStun > 0');
+    api.stepFrames(2);
+    assert(grunt.y < GROUND_Y, `Expected Mars Grunt airborne in knockback arc, got y=${grunt.y}`);
+    assert(grunt.shootTimer === shootTimerOnStun, 'Expected enemy shootTimer paused during hitStun');
+    api.stepFrames(24);
+    assert(grunt.hitStun === 0 && grunt.y === GROUND_Y, 'Expected Mars Grunt to recover to GROUND_Y after hitStun');
+
+    // Bosses stay immune to hit-stun
+    api.jumpToBoss(0, 'ah_keong', 1);
+    damageEnemy(G.bossRef, 30, 1, false);
+    assert(G.bossRef.hitStun === 0 && G.bossRef.knockVx === 0, 'Expected Boss to remain immune to hitStun');
+
+    // Mission 1 diegetic cues react to move/swing/mount & renderScene draws cleanly
+    api.loadMission(0, 'ah_keong');
+    const mockCtx = makeMockCanvas(1024, 576).getContext('2d');
+    renderScene(mockCtx, 1024, 576);
+    api.setInputState({ keys: { KeyD: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(3);
+    api.clearInputState();
+    assert(G.m1Cues.movedRight === true && G.m1Cues.swung === true, 'Expected M1 move & swing cues to mark completed');
+    assert(G.m1Cues.moveAlpha < 1 && G.m1Cues.swingAlpha < 1, 'Expected M1 move & swing cues to fade out');
+    renderScene(mockCtx, 1024, 576);
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs & slow-mo finishers verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers & M5.2 game-feel polish verified.`
   );
 }

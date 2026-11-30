@@ -3,6 +3,8 @@ import {
   isKeyDown,
   wasJustPressed,
   getMouseState,
+  COYOTE_TIME,
+  JUMP_BUFFER_TIME,
   createJumpBufferState,
   tickJumpBuffer,
   hasBufferedJump,
@@ -73,7 +75,9 @@ export function createHeroEntity(heroId, x, playerIndex = 0) {
     onGround: true,
     jumpsLeft: def.maxJumps,
     maxJumps: def.maxJumps,
-    jumpBuffer: createJumpBufferState(0, 0),
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    jumpBuffer: createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME),
     dropTimer: 0,
     stepDustTimer: 0,
     hp: maxHp,
@@ -138,7 +142,9 @@ export function prepareHeroForStage(h, f, spawnX) {
   h.vy = 0;
   h.onGround = true;
   h.jumpsLeft = h.maxJumps;
-  h.jumpBuffer = createJumpBufferState(0, 0);
+  h.coyoteTimer = 0;
+  h.jumpBufferTimer = 0;
+  h.jumpBuffer = createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME);
   h.vehicle = null;
   h.invuln = 1.0;
   h.eatAnim = 0;
@@ -204,6 +210,20 @@ function readPlayerControls(p) {
   };
 }
 
+function executeHeroJump(p, isAirJump) {
+  const jumpPow = (hasPerk('kopi_rush') ? -306 : -284) * (isAirJump ? 0.92 : 1);
+  p.vy = jumpPow;
+  if (isAirJump) {
+    spawnParticles(p.x, p.y - 6, 8, ['#72efdd', '#ffd166'], 25, 80, 60, 2);
+    addPopup(p.x, p.y - 24, '二段跳!', '#72efdd', 0.85);
+  }
+  p.onGround = false;
+  p.jumpsLeft = Math.max(0, (p.jumpsLeft || 1) - 1);
+  consumeBufferedJump(p.jumpBuffer);
+  sfx.jump();
+  spawnParticles(p.x, p.y, 5, ['#dfd3bd', '#8d7b68'], 15, 50, -10, 2);
+}
+
 export function updateSinglePlayer(p, f, dt) {
   if (!p || p.hp <= 0) return;
   const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
@@ -235,9 +255,13 @@ export function updateSinglePlayer(p, f, dt) {
   }
 
   if (!p.jumpBuffer) {
-    p.jumpBuffer = createJumpBufferState(0, 0);
+    p.jumpBuffer = createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME);
   }
   tickJumpBuffer(p.jumpBuffer, p.onGround, controls.jumpJust, dt);
+
+  if (!p.onGround && p.jumpBuffer.coyoteTimer <= 0 && p.jumpsLeft >= p.maxJumps) {
+    p.jumpsLeft = Math.max(0, p.maxJumps - 1);
+  }
 
   if (controls.jumpJust && controls.downHeld && p.onGround && p.y < GROUND_Y - 2) {
     p.dropTimer = 0.22;
@@ -246,31 +270,33 @@ export function updateSinglePlayer(p, f, dt) {
   } else if (hasBufferedJump(p.jumpBuffer)) {
     const canGroundOrCoyote = canCoyoteJump(p.jumpBuffer, p.onGround);
     if (canGroundOrCoyote || p.jumpsLeft > 0) {
-      const jumpPow = (hasPerk('kopi_rush') ? -306 : -284) * (canGroundOrCoyote ? 1 : 0.92);
-      p.vy = jumpPow;
-      if (!canGroundOrCoyote) {
-        spawnParticles(p.x, p.y - 6, 8, ['#72efdd', '#ffd166'], 25, 80, 60, 2);
-        addPopup(p.x, p.y - 24, '二段跳!', '#72efdd', 0.85);
-      }
-      p.onGround = false;
-      p.jumpsLeft = Math.max(0, (p.jumpsLeft || 1) - 1);
-      consumeBufferedJump(p.jumpBuffer);
-      sfx.jump();
-      spawnParticles(p.x, p.y, 5, ['#dfd3bd', '#8d7b68'], 15, 50, -10, 2);
+      executeHeroJump(p, !canGroundOrCoyote);
     }
   }
 
+  const wasOnGround = p.onGround;
   const prevY = p.y;
   p.vy += GRAVITY * dt;
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
-  if (!resolvePlatformLanding(p, prevY, dt) && p.y >= GROUND_Y) {
+  let landed = resolvePlatformLanding(p, prevY, dt);
+  if (!landed && p.y >= GROUND_Y) {
     p.y = GROUND_Y;
     p.vy = 0;
     p.onGround = true;
     p.jumpsLeft = p.maxJumps;
+    landed = true;
+  } else if (!landed) {
+    p.onGround = false;
   }
+
+  if (!wasOnGround && landed && hasBufferedJump(p.jumpBuffer) && !controls.downHeld) {
+    executeHeroJump(p, false);
+  }
+
+  p.coyoteTimer = p.jumpBuffer.coyoteTimer;
+  p.jumpBufferTimer = p.jumpBuffer.bufferTimer;
 
   const minX = Math.max(18, G.camX + 16);
   const maxX = G.levelLength - 24;
@@ -313,6 +339,16 @@ export function updatePlaying(dt, rawDt = dt) {
 
   updateSinglePlayer(G.hero, G.flail, dt);
   if (G.coopHero) updateSinglePlayer(G.coopHero, G.coopFlail, dt);
+
+  if (G.mode === 'campaign' && G.stageIndex === 0 && G.m1Cues && G.hero) {
+    const cues = G.m1Cues;
+    if (G.hero.vx > 10 || G.hero.x > 108) cues.movedRight = true;
+    if (G.hero.swingCount > 0 || (G.flail && G.flail.state !== 'idle')) cues.swung = true;
+    if (G.hero.vehicle) cues.mounted = true;
+    if (cues.movedRight) cues.moveAlpha = Math.max(0, cues.moveAlpha - rawDt * 2.8);
+    if (cues.swung) cues.swingAlpha = Math.max(0, cues.swingAlpha - rawDt * 2.8);
+    if (cues.mounted) cues.mountAlpha = Math.max(0, cues.mountAlpha - rawDt * 2.8);
+  }
 
   updateVehicles(dt);
   updateCamera(rawDt);

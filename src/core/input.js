@@ -171,7 +171,10 @@ export function getMouseState() {
   return mouse;
 }
 
-export function createJumpBufferState(coyoteWindow = 0, bufferWindow = 0) {
+export const COYOTE_TIME = 0.10;
+export const JUMP_BUFFER_TIME = 0.12;
+
+export function createJumpBufferState(coyoteWindow = COYOTE_TIME, bufferWindow = JUMP_BUFFER_TIME) {
   return {
     coyoteTimer: 0,
     bufferTimer: 0,

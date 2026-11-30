@@ -78,6 +78,41 @@ export function spawnParticles(x, y, count, colors, speedMin = 30, speedMax = 15
   }
 }
 
+export function spawnDirectionalSparks(
+  x,
+  y,
+  dirAngle = 0,
+  count = 14,
+  colors = ['#ffffff', '#fef08a', '#ffd166', '#ffbe0b']
+) {
+  for (let i = 0; i < count; i++) {
+    const a = dirAngle + (rng() - 0.5) * 0.72;
+    const sp = 140 + rng() * 190;
+    G.particles.push({
+      x,
+      y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      grav: 90,
+      size: rng() < 0.45 ? 3 : 2,
+      color: colors[Math.floor(rng() * colors.length)],
+      life: 0.22 + rng() * 0.24
+    });
+  }
+}
+
+export function spawnParryFlash(x, y, dirAngle = 0) {
+  if (!Array.isArray(G.parryFlashes)) G.parryFlashes = [];
+  G.parryFlashes.push({
+    x,
+    y,
+    dirAngle: Number.isFinite(dirAngle) ? dirAngle : 0,
+    life: 0.22,
+    maxLife: 0.22,
+    radius: 26
+  });
+}
+
 export function spawnSNKExplosion(x, y, count = 3, spread = 18, scale = 1.0, style = 'fire') {
   for (let i = 0; i < count; i++) {
     G.explosions.push({
@@ -478,5 +513,12 @@ export function updateEffects(dt) {
       sw.r = sw.maxR * progress;
     }
     if (sw.life <= 0) G.shockwaves.splice(i, 1);
+  }
+
+  if (Array.isArray(G.parryFlashes)) {
+    for (let i = G.parryFlashes.length - 1; i >= 0; i--) {
+      G.parryFlashes[i].life -= dt;
+      if (G.parryFlashes[i].life <= 0) G.parryFlashes.splice(i, 1);
+    }
   }
 }
