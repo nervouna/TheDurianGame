@@ -5,6 +5,12 @@ from pathlib import Path
 import re
 import sys
 
+SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+
+from normalize_sprites import validate_all_sprites
+
 ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_FILES = [
@@ -273,13 +279,18 @@ def main() -> int:
     for src_file, spec, syms in module_refs:
         validate_module_ref(src_file, spec, syms, exports_map, errors)
 
+    sprite_report = validate_all_sprites(ROOT / "assets/sprites")
+    if not sprite_report["valid"]:
+        errors.extend(sprite_report["errors"])
+
     if errors:
         for err in errors:
             print(f"[FAIL] {err}", file=sys.stderr)
         return 1
 
     print(
-        f"[OK] Verified {len(REQUIRED_FILES)} files and {len(js_files)} ES modules recursively across src/**/*.js."
+        f"[OK] Verified {len(REQUIRED_FILES)} files, {sprite_report['count']} sprite PNGs, "
+        f"and {len(js_files)} ES modules recursively across src/**/*.js."
     )
     return 0
 
