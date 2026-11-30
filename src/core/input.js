@@ -63,6 +63,19 @@ export function clearInputOverride() {
   overrideSnapshot = null;
 }
 
+export function resetInputState() {
+  clearInputOverride();
+  for (const k in keys) delete keys[k];
+  for (const k in justPressed) delete justPressed[k];
+  for (const k in padKeys) delete padKeys[k];
+  for (const k in padJustPressed) delete padJustPressed[k];
+  prevPadButtons.clear();
+  mouse.leftDown = false;
+  mouse.leftJust = false;
+  mouse.rightJust = false;
+  mouse.active = false;
+}
+
 function setGamepadCode(code, pressed) {
   if (pressed && !padKeys[code]) {
     padJustPressed[code] = true;

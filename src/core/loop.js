@@ -28,6 +28,16 @@ export function resetLoop() {
   telemetry.simSteps = 0;
 }
 
+export function getTelemetry() {
+  return {
+    fps: telemetry.fps,
+    frameTimeMs: telemetry.frameTimeMs,
+    simSteps: telemetry.simSteps,
+    timeScale: G.timeScale,
+    hitstop: G.hitstop
+  };
+}
+
 export function updateShake(dt) {
   if (G.shakeTime > 0) {
     G.shakeTime = Math.max(0, G.shakeTime - dt);
