@@ -148,6 +148,13 @@ const {
   drawProp,
   drawRuin
 } = await import('../src/sprites.js');
+const {
+  DSPSynth,
+  MAX_ACTIVE_VOICES,
+  MUFFLE_OPEN_HZ,
+  MUFFLE_CLOSED_HZ,
+  createDSPSynth
+} = await import('../src/audio/dsp_synth.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -1731,6 +1738,497 @@ function assertValidCables(cables, label) {
   drawRuin(mockCtx, { x: 200, y: GROUND_Y, type: 'hawker_cart', life: 12, maxLife: 18 }, 1.25);
 }
 
+// 15. DSPSynth Web Audio DSP Engine, Cached Buffers, Voice Ceiling & Leak-Free Disposal
+{
+  function createMockAudioParam(initialValue = 0, label = 'param', maxLimit = Infinity) {
+    return {
+      value: initialValue,
+      _lastVal: initialValue,
+      _lastTime: -1,
+      events: [],
+      setValueAtTime(val, time) {
+        if (!Number.isFinite(val) || !Number.isFinite(time)) {
+          throw new TypeError(`${label}.setValueAtTime received non-finite args: ${val}, ${time}`);
+        }
+        if (val > maxLimit) {
+          throw new RangeError(`${label}.setValueAtTime exceeds limit ${maxLimit}: ${val}`);
+        }
+        this.value = val;
+        this._lastVal = val;
+        this._lastTime = time;
+        this.events.push({ op: 'setValueAtTime', val, time });
+      },
+      exponentialRampToValueAtTime(val, endTime) {
+        if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
+          throw new TypeError(`${label}.exponentialRampToValueAtTime non-finite args: ${val}, ${endTime}`);
+        }
+        if (val <= 0) {
+          throw new RangeError(`${label}.exponentialRampToValueAtTime requires positive target, got ${val}`);
+        }
+        if (this._lastVal <= 0) {
+          throw new RangeError(`${label}.exponentialRampToValueAtTime cannot ramp from non-positive ${this._lastVal}`);
+        }
+        if (endTime < this._lastTime) {
+          throw new RangeError(`${label}.exponentialRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
+        }
+        if (val > maxLimit) {
+          throw new RangeError(`${label}.exponentialRampToValueAtTime exceeds limit ${maxLimit}: ${val}`);
+        }
+        this.value = val;
+        this._lastVal = val;
+        this._lastTime = endTime;
+        this.events.push({ op: 'exponentialRampToValueAtTime', val, endTime });
+      },
+      linearRampToValueAtTime(val, endTime) {
+        if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
+          throw new TypeError(`${label}.linearRampToValueAtTime non-finite args: ${val}, ${endTime}`);
+        }
+        if (endTime < this._lastTime) {
+          throw new RangeError(`${label}.linearRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
+        }
+        this.value = val;
+        this._lastVal = val;
+        this._lastTime = endTime;
+        this.events.push({ op: 'linearRampToValueAtTime', val, endTime });
+      },
+      setTargetAtTime(target, startTime, timeConstant) {
+        if (!Number.isFinite(target) || !Number.isFinite(startTime) || !Number.isFinite(timeConstant)) {
+          throw new TypeError(`${label}.setTargetAtTime non-finite args`);
+        }
+        if (timeConstant <= 0) {
+          throw new RangeError(`${label}.setTargetAtTime requires timeConstant > 0, got ${timeConstant}`);
+        }
+        if (target < 0 || target > maxLimit) {
+          throw new RangeError(`${label}.setTargetAtTime target out of range [0, ${maxLimit}]: ${target}`);
+        }
+        this.value = target;
+        this._lastVal = target;
+        this._lastTime = startTime;
+        this.events.push({ op: 'setTargetAtTime', target, startTime, timeConstant });
+      },
+      cancelScheduledValues(startTime) {
+        if (!Number.isFinite(startTime)) {
+          throw new TypeError(`${label}.cancelScheduledValues non-finite startTime`);
+        }
+        this.events.push({ op: 'cancelScheduledValues', startTime });
+      }
+    };
+  }
+
+  function createMockAudioContext() {
+    const ctx = {
+      sampleRate: 44100,
+      currentTime: 0,
+      state: 'running',
+      destination: { kind: 'destination' },
+      bufferCreateCalls: 0,
+      createdNodes: [],
+      sources: [],
+      resumeCalled: 0,
+      async resume() {
+        ctx.resumeCalled += 1;
+        ctx.state = 'running';
+      },
+      createBuffer(channels, length, sampleRate) {
+        ctx.bufferCreateCalls += 1;
+        const channelData = Array.from({ length: channels }, () => new Float32Array(length));
+        return {
+          numberOfChannels: channels,
+          length,
+          sampleRate,
+          duration: length / sampleRate,
+          getChannelData(idx) {
+            return channelData[idx];
+          }
+        };
+      },
+      _trackNode(node) {
+        ctx.createdNodes.push(node);
+        return node;
+      },
+      _baseNode(kind) {
+        const node = {
+          kind,
+          connections: [],
+          disconnected: false,
+          connect(target, outIdx = 0, inIdx = 0) {
+            node.connections.push({ target, outIdx, inIdx });
+            return target;
+          },
+          disconnect() {
+            node.connections.length = 0;
+            node.disconnected = true;
+          }
+        };
+        return ctx._trackNode(node);
+      },
+      createGain() {
+        const node = ctx._baseNode('gain');
+        node.gain = createMockAudioParam(1, 'gain');
+        return node;
+      },
+      createBiquadFilter() {
+        const node = ctx._baseNode('biquadFilter');
+        node.type = 'lowpass';
+        node.frequency = createMockAudioParam(350, 'frequency', ctx.sampleRate * 0.495);
+        node.Q = createMockAudioParam(1, 'Q', 1000);
+        return node;
+      },
+      createDynamicsCompressor() {
+        const node = ctx._baseNode('dynamicsCompressor');
+        node.threshold = createMockAudioParam(-24, 'threshold', 0);
+        node.knee = createMockAudioParam(30, 'knee', 40);
+        node.ratio = createMockAudioParam(12, 'ratio', 20);
+        node.attack = createMockAudioParam(0.003, 'attack', 1);
+        node.release = createMockAudioParam(0.25, 'release', 1);
+        return node;
+      },
+      createDelay(maxDelayTime = 1.0) {
+        const node = ctx._baseNode('delay');
+        node.maxDelayTime = maxDelayTime;
+        node.delayTime = createMockAudioParam(0, 'delayTime', maxDelayTime);
+        return node;
+      },
+      createChannelMerger(numberOfInputs = 6) {
+        const node = ctx._baseNode('channelMerger');
+        node.numberOfInputs = numberOfInputs;
+        return node;
+      },
+      createConvolver() {
+        const node = ctx._baseNode('convolver');
+        node.normalize = true;
+        node.buffer = null;
+        return node;
+      },
+      createWaveShaper() {
+        const node = ctx._baseNode('waveShaper');
+        node.curve = null;
+        node.oversample = 'none';
+        return node;
+      },
+      createStereoPanner() {
+        const node = ctx._baseNode('stereoPanner');
+        node.pan = createMockAudioParam(0, 'pan', 1);
+        return node;
+      },
+      createOscillator() {
+        const node = ctx._baseNode('oscillator');
+        node.type = 'sine';
+        node.frequency = createMockAudioParam(440, 'osc.frequency', ctx.sampleRate * 0.495);
+        node.started = false;
+        node.stopped = false;
+        node.startTime = null;
+        node.stopTime = null;
+        node.onended = null;
+        node.start = (when = 0) => {
+          node.started = true;
+          node.startTime = when;
+        };
+        node.stop = (when = 0) => {
+          node.stopped = true;
+          node.stopTime = when;
+        };
+        ctx.sources.push(node);
+        return node;
+      },
+      createBufferSource() {
+        const node = ctx._baseNode('bufferSource');
+        node.buffer = null;
+        node.loop = false;
+        node.started = false;
+        node.stopped = false;
+        node.startTime = null;
+        node.stopTime = null;
+        node.onended = null;
+        node.start = (when = 0, offset = 0) => {
+          assert(node.buffer && node.buffer.duration > 0, 'BufferSource started without valid cached buffer');
+          assert(offset >= 0 && offset < node.buffer.duration, `Invalid buffer start offset ${offset}`);
+          node.started = true;
+          node.startTime = when;
+        };
+        node.stop = (when = 0) => {
+          node.stopped = true;
+          node.stopTime = when;
+        };
+        ctx.sources.push(node);
+        return node;
+      },
+      advanceTo(targetTime) {
+        ctx.currentTime = Math.max(ctx.currentTime, targetTime);
+        for (const src of ctx.sources) {
+          if (src.started && !src._endedFired && src.stopTime !== null && src.stopTime <= ctx.currentTime) {
+            src._endedFired = true;
+            if (typeof src.onended === 'function') {
+              src.onended();
+            }
+          }
+        }
+      },
+      flushAllSources() {
+        let maxStop = ctx.currentTime + 0.05;
+        for (const src of ctx.sources) {
+          if (src.stopTime !== null && src.stopTime > maxStop) {
+            maxStop = src.stopTime;
+          }
+        }
+        ctx.advanceTo(maxStop + 0.05);
+      }
+    };
+    return ctx;
+  }
+
+  // 15a. Graceful headless fallback when AudioContext / webkitAudioContext are absent
+  const savedAudioCtx = globalThis.window.AudioContext;
+  const savedWebkitAudioCtx = globalThis.window.webkitAudioContext;
+  globalThis.window.AudioContext = null;
+  globalThis.window.webkitAudioContext = null;
+
+  const headlessSynth = createDSPSynth();
+  assert(headlessSynth.isReady() === false, 'Headless DSPSynth should start unready');
+  assert(headlessSynth.init() === false, 'Headless init() should return false cleanly');
+  assert(headlessSynth.playFMSlapBass(82.4, 0.2, 0.25) === null, 'Headless voice call should return null');
+  assert(headlessSynth.playFilteredNoise({ dur: 0.15, vol: 0.2 }) === null, 'Headless noise call should return null');
+  headlessSynth.setMuted(true);
+  headlessSynth.setMuffled(true);
+  headlessSynth.setMasterVolume(0.75);
+  headlessSynth.stopAllVoices();
+  const headlessDiag = headlessSynth.getDiagnostics();
+  assert(
+    headlessDiag.ready === false &&
+      headlessDiag.muted === true &&
+      headlessDiag.muffled === true &&
+      headlessDiag.masterVolume === 0.75 &&
+      headlessDiag.activeVoices === 0 &&
+      headlessDiag.bufferAllocations === 0,
+    `Unexpected headless diagnostics: ${JSON.stringify(headlessDiag)}`
+  );
+
+  // 15b. Safari webkitAudioContext lazy initialization
+  let lastMockCtx = null;
+  class MockWebkitAudioContext {
+    constructor() {
+      lastMockCtx = createMockAudioContext();
+      lastMockCtx.state = 'suspended';
+      return lastMockCtx;
+    }
+  }
+  globalThis.window.webkitAudioContext = MockWebkitAudioContext;
+  const webkitSynth = new DSPSynth();
+  assert(webkitSynth.isReady() === false, 'DSPSynth must initialize lazily');
+  assert(webkitSynth.init() === true, 'DSPSynth must support webkitAudioContext');
+  assert(webkitSynth.isReady() === true && lastMockCtx.resumeCalled === 1, 'Suspended webkitAudioContext should resume');
+
+  // 15c. Full bus architecture, cached buffers, all 13 voices, 300+ note leak & buffer test
+  globalThis.window.AudioContext = savedAudioCtx;
+  globalThis.window.webkitAudioContext = savedWebkitAudioCtx;
+
+  const mockAudioCtx = createMockAudioContext();
+  const synth = createDSPSynth({ audioContext: mockAudioCtx });
+  assert(synth.isReady() === false, 'DSPSynth should not be ready before init()');
+  assert(synth.init() === true && synth.isReady() === true, 'DSPSynth init(mock) failed');
+
+  assert(synth.masterGain && synth.masterLimiter && synth.muffleFilter, 'Missing master bus chain');
+  assert(synth.delayL && synth.delayR && synth.delayFeedbackL && synth.delayFeedbackR, 'Missing ping-pong delay nodes');
+  assert(synth.delayToneFilter && synth.delayWetGain, 'Missing delay filter/wet gain');
+  assert(synth.reverbConvolver && synth.reverbWetGain, 'Missing convolution reverb nodes');
+  assert(synth.buffers.whiteNoise && synth.buffers.pinkNoise && synth.buffers.metallicNoise && synth.buffers.reverbIR, 'Missing cached buffers');
+  assert(synth.curves.overdrive && synth.curves.heavyDrive && synth.curves.bitCrush, 'Missing waveshaper curves');
+
+  const permanentBusNodeCount = mockAudioCtx.createdNodes.length;
+  const initDiag = synth.getDiagnostics();
+  assert(initDiag.bufferAllocations === 4, `Expected 4 pre-baked buffers at init, got ${initDiag.bufferAllocations}`);
+  assert(mockAudioCtx.bufferCreateCalls === 4, `Expected 4 ctx.createBuffer calls at init, got ${mockAudioCtx.bufferCreateCalls}`);
+
+  // Exercise all 13 voice engines + edge-case input resilience
+  synth.playFMSlapBass(82.41, 0.25, 0.28, 0);
+  synth.playFMBrassStab(220, 0.28, 0.22, 0.02);
+  synth.playFMLead(587.33, 0.32, 0.2, 0.04);
+  synth.playFMChordPad([220, 261.63, 329.63, 392.0], 0.45, 0.15, 0);
+  synth.playFMMetallicPerc(680, 0.22, 0.22, 0.01);
+  synth.playDistortedGuitar(146.83, 0.35, 0.24, 0.02);
+  synth.playKompang(165, 0.25, 0, { slap: false });
+  synth.playKompang(210, 0.22, 0.05, { slap: true });
+  synth.playGong(98, 1.2, 0.28, 0);
+  synth.playTempleBell(880, 0.85, 0.2, 0.02);
+  synth.playKick(0.32, 0, 1.3);
+  synth.playSnare(0.24, 0.03, 1.1);
+  synth.playHiHat(false, 0.15, 0.01);
+  synth.playHiHat(true, 0.18, 0.04);
+  synth.playFilteredNoise({
+    dur: 0.22,
+    vol: 0.25,
+    filterType: 'bandpass',
+    freqStart: 1800,
+    freqEnd: 320,
+    q: 1.8,
+    delay: 0.02,
+    wetSend: 0.18,
+    delaySend: 0.12,
+    noiseType: 'pink',
+    bus: 'sfx'
+  });
+  synth.playFMSlapBass(Number.NaN, -1, Number.POSITIVE_INFINITY, 0);
+  assert(synth.playFMChordPad([], 0.2, 0.1) === null, 'Empty chord array should safely return null');
+
+  mockAudioCtx.flushAllSources();
+  const afterSinglePass = synth.getDiagnostics();
+  assert(afterSinglePass.activeVoices === 0, `Expected activeVoices === 0 after flush, got ${afterSinglePass.activeVoices}`);
+  assert(
+    afterSinglePass.createdVoices === afterSinglePass.disposedVoices && afterSinglePass.createdVoices === 16,
+    `Expected 16 created/disposed voices, got ${JSON.stringify(afterSinglePass)}`
+  );
+
+  // Fire a simultaneous burst exceeding MAX_ACTIVE_VOICES to verify voice-stealing ceiling & zero leaks
+  for (let i = 0; i < MAX_ACTIVE_VOICES + 24; i++) {
+    synth.playHiHat(i % 2 === 0, 0.14, 0);
+    const burstDiag = synth.getDiagnostics();
+    assert(
+      burstDiag.activeVoices <= MAX_ACTIVE_VOICES,
+      `Burst exceeded MAX_ACTIVE_VOICES: ${burstDiag.activeVoices} > ${MAX_ACTIVE_VOICES}`
+    );
+  }
+  const afterBurst = synth.getDiagnostics();
+  assert(
+    afterBurst.activeVoices === MAX_ACTIVE_VOICES && afterBurst.peakVoices === MAX_ACTIVE_VOICES,
+    `Expected activeVoices & peakVoices === ${MAX_ACTIVE_VOICES}, got ${JSON.stringify(afterBurst)}`
+  );
+  assert(
+    afterBurst.disposedVoices === 16 + 24,
+    `Expected 24 stolen voices disposed immediately, got ${afterBurst.disposedVoices}`
+  );
+  mockAudioCtx.flushAllSources();
+  assert(synth.getDiagnostics().activeVoices === 0, 'Burst voices did not clear to 0 on flush');
+
+  // Fire 360+ voices across all engines to stress zero buffer allocations and node disposal
+  for (let i = 0; i < 360; i++) {
+    const mode = i % 13;
+    const freq = 110 + (i % 12) * 37;
+    if (mode === 0) synth.playFMSlapBass(freq * 0.5, 0.18, 0.22, 0);
+    else if (mode === 1) synth.playFMBrassStab(freq, 0.2, 0.2, 0);
+    else if (mode === 2) synth.playFMLead(freq * 1.5, 0.24, 0.18, 0);
+    else if (mode === 3) synth.playFMChordPad([freq, freq * 1.25, freq * 1.5], 0.3, 0.14, 0);
+    else if (mode === 4) synth.playFMMetallicPerc(freq * 2, 0.15, 0.18, 0);
+    else if (mode === 5) synth.playDistortedGuitar(freq * 0.75, 0.22, 0.2, 0);
+    else if (mode === 6) synth.playKompang(165 + (i % 40), 0.24, 0);
+    else if (mode === 7) synth.playGong(98, 0.8, 0.22, 0);
+    else if (mode === 8) synth.playTempleBell(740 + (i % 120), 0.5, 0.18, 0);
+    else if (mode === 9) synth.playKick(0.3, 0, 1.15);
+    else if (mode === 10) synth.playSnare(0.22, 0, 1.0);
+    else if (mode === 11) synth.playHiHat(i % 2 === 0, 0.14, 0);
+    else {
+      synth.playFilteredNoise({
+        dur: 0.14,
+        vol: 0.2,
+        filterType: 'lowpass',
+        freqStart: 2200,
+        freqEnd: 260,
+        q: 1.4,
+        delay: 0,
+        wetSend: 0.15,
+        bus: 'sfx'
+      });
+    }
+
+    const stepDiag = synth.getDiagnostics();
+    assert(
+      stepDiag.activeVoices <= MAX_ACTIVE_VOICES,
+      `Voice ceiling exceeded at iter ${i}: ${stepDiag.activeVoices} > ${MAX_ACTIVE_VOICES}`
+    );
+    if (i % 25 === 24) {
+      mockAudioCtx.advanceTo(mockAudioCtx.currentTime + 0.35);
+    }
+  }
+
+  mockAudioCtx.flushAllSources();
+  const stressDiag = synth.getDiagnostics();
+  assert(
+    stressDiag.bufferAllocations === initDiag.bufferAllocations && mockAudioCtx.bufferCreateCalls === 4,
+    `Expected zero per-note buffer allocations (got diag=${stressDiag.bufferAllocations}, ctx=${mockAudioCtx.bufferCreateCalls})`
+  );
+  assert(stressDiag.peakVoices === MAX_ACTIVE_VOICES, `Expected peakVoices to hit ceiling ${MAX_ACTIVE_VOICES}, got ${stressDiag.peakVoices}`);
+  assert(stressDiag.activeVoices === 0, `Expected activeVoices === 0 after all onended fired, got ${stressDiag.activeVoices}`);
+  assert(
+    stressDiag.createdVoices === stressDiag.disposedVoices && stressDiag.createdVoices >= 440,
+    `Voice leak detected: created=${stressDiag.createdVoices}, disposed=${stressDiag.disposedVoices}`
+  );
+
+  const voiceNodes = mockAudioCtx.createdNodes.slice(permanentBusNodeCount);
+  const leakedNode = voiceNodes.find((n) => !n.disconnected);
+  assert(!leakedNode, `Found undisconnected voice node of kind ${leakedNode?.kind}`);
+
+  // Pre-init state application + low sampleRate Nyquist safety
+  const lowSrCtx = createMockAudioContext();
+  lowSrCtx.sampleRate = 22050;
+  lowSrCtx.createBiquadFilter = () => {
+    const node = lowSrCtx._baseNode('biquadFilter');
+    node.type = 'lowpass';
+    node.frequency = createMockAudioParam(350, 'frequency', lowSrCtx.sampleRate * 0.495);
+    node.Q = createMockAudioParam(1, 'Q', 1000);
+    return node;
+  };
+  lowSrCtx.createOscillator = () => {
+    const node = lowSrCtx._baseNode('oscillator');
+    node.type = 'sine';
+    node.frequency = createMockAudioParam(440, 'osc.frequency', lowSrCtx.sampleRate * 0.495);
+    node.started = false;
+    node.stopped = false;
+    node.startTime = null;
+    node.stopTime = null;
+    node.onended = null;
+    node.start = (when = 0) => { node.started = true; node.startTime = when; };
+    node.stop = (when = 0) => { node.stopped = true; node.stopTime = when; };
+    lowSrCtx.sources.push(node);
+    return node;
+  };
+  const preConfigSynth = createDSPSynth({ audioContext: lowSrCtx });
+  preConfigSynth.setMuted(true);
+  preConfigSynth.setMuffled(true);
+  preConfigSynth.setMasterVolume(0.62);
+  assert(preConfigSynth.init() === true, 'Low-SR pre-configured DSPSynth init failed');
+  assert(preConfigSynth.masterGain.gain.value === 0, 'Pre-init mute should keep masterGain at 0');
+  assert(preConfigSynth.delayWetGain.gain.value === 0, 'Pre-init mute should keep delayWetGain at 0');
+  assert(preConfigSynth.reverbWetGain.gain.value === 0, 'Pre-init mute should keep reverbWetGain at 0');
+  assert(preConfigSynth.muffleFilter.frequency.value === MUFFLE_CLOSED_HZ, 'Pre-init muffle should apply on init');
+  preConfigSynth.setMuted(false);
+  preConfigSynth.setMuffled(false);
+  preConfigSynth.playHiHat(true, 0.18, 0);
+  preConfigSynth.playFMLead(18000, 0.1, 0.15, 0);
+  lowSrCtx.flushAllSources();
+  assert(preConfigSynth.getDiagnostics().activeVoices === 0, 'Low-SR synth should dispose all voices cleanly');
+
+  // Mute ramping (master + wet delay/reverb tails) and volume control
+  synth.setMasterVolume(0.7);
+  assert(Math.abs(synth.masterGain.gain.value - 0.7) < 1e-6, 'setMasterVolume failed to update masterGain');
+  synth.setMuted(true);
+  assert(synth.getDiagnostics().muted === true, 'setMuted(true) failed');
+  assert(synth.masterGain.gain.value === 0, 'setMuted(true) must ramp masterGain to 0');
+  assert(synth.delayWetGain.gain.value === 0, 'setMuted(true) must ramp delayWetGain to 0');
+  assert(synth.reverbWetGain.gain.value === 0, 'setMuted(true) must ramp reverbWetGain to 0');
+  assert(synth.playKick(0.3, 0) === null, 'Voices should not spawn while muted');
+
+  synth.setMasterVolume(0.55);
+  assert(synth.masterGain.gain.value === 0, 'setMasterVolume while muted must keep masterGain silent');
+
+  synth.setMuted(false);
+  assert(synth.getDiagnostics().muted === false, 'setMuted(false) failed');
+  assert(Math.abs(synth.masterGain.gain.value - 0.55) < 1e-6, 'setMuted(false) should restore masterVolume');
+  assert(synth.delayWetGain.gain.value > 0, 'setMuted(false) should restore delayWetGain');
+  assert(synth.reverbWetGain.gain.value > 0, 'setMuted(false) should restore reverbWetGain');
+
+  // Dynamic low-pass muffling
+  assert(synth.muffleFilter.frequency.value === MUFFLE_OPEN_HZ, `Expected initial muffle cutoff ${MUFFLE_OPEN_HZ}`);
+  synth.setMuffled(true);
+  assert(
+    synth.getDiagnostics().muffled === true && synth.muffleFilter.frequency.value === MUFFLE_CLOSED_HZ,
+    `setMuffled(true) expected cutoff ${MUFFLE_CLOSED_HZ}, got ${synth.muffleFilter.frequency.value}`
+  );
+  synth.setMuffled(false);
+  assert(
+    synth.getDiagnostics().muffled === false && synth.muffleFilter.frequency.value === MUFFLE_OPEN_HZ,
+    `setMuffled(false) expected cutoff ${MUFFLE_OPEN_HZ}, got ${synth.muffleFilter.frequency.value}`
+  );
+}
+
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris & blast-reactive overhead cables verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables & DSPSynth engine verified.`
 );
