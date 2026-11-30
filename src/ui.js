@@ -827,7 +827,7 @@ function drawTitleScreen(ctx, gs) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#a3e635';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText('NEO-PENANG 32-BIT ARCADE · v1.0 LIBERATION EDITION', W / 2, 35);
+  ctx.fillText('NEO-PENANG 32-BIT ARCADE · v2.0 FRONTIER SHOWCASE EDITION', W / 2, 35);
 
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 23px "Noto Sans SC", monospace';
