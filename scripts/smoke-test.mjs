@@ -162,7 +162,12 @@ const {
   STEPS_PER_TRACK
 } = await import('../src/audio/adaptive_bgm.js');
 const { ArcadeBGM } = await import('../src/bgm.js');
-const { sfx } = await import('../src/audio.js');
+const {
+  ArcadeFoley,
+  VOICE_ARCHETYPES,
+  classifyVoiceArchetype
+} = await import('../src/audio/foley.js');
+const { ArcadeAudio, sfx } = await import('../src/audio.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -1821,9 +1826,9 @@ function createMockAudioParam(initialValue = 0, label = 'param', maxLimit = Infi
   };
 }
 
-function createMockAudioContext() {
+function createMockAudioContext(sampleRate = 44100) {
   const ctx = {
-    sampleRate: 44100,
+    sampleRate,
     currentTime: 0,
     state: 'running',
     destination: { kind: 'destination' },
@@ -2462,6 +2467,7 @@ function createMockAudioContext() {
   const savedSfxCtx = sfx.ctx;
   const savedSfxSynth = sfx.synth;
   const savedSfxMuted = sfx.muted;
+  const savedSfxVolume = sfx.volume;
   try {
     sfx.ctx = null;
     sfx.synth = createDSPSynth();
@@ -2519,11 +2525,362 @@ function createMockAudioContext() {
     sfx.ctx = savedSfxCtx;
     sfx.synth = savedSfxSynth;
     sfx.bgm.synth = savedSfxSynth;
+    sfx.foley.setSynth(savedSfxSynth);
     sfx.muted = savedSfxMuted;
+    sfx.volume = savedSfxVolume;
     globalThis.window.AudioContext = prevAudioCtxCtor;
   }
 
+  // 17. ArcadeFoley Layered SFX, Formant Voice Stingers, Zero speechSynthesis, [M] Mute & 5+ Min Combined Stress
+  let combinedStressSummary = null;
+  {
+    assert(sfx instanceof ArcadeAudio, 'sfx must be an instance of ArcadeAudio');
+    assert(sfx.foley instanceof ArcadeFoley, 'sfx.foley must be an instance of ArcadeFoley');
+    assert(sfx.foley.synth === sfx.synth, 'sfx.foley must share sfx.synth');
+
+    let speechAccessCount = 0;
+    const prevSpeechDesc = Object.getOwnPropertyDescriptor(globalThis.window, 'speechSynthesis');
+    const prevUtteranceDesc = Object.getOwnPropertyDescriptor(globalThis.window, 'SpeechSynthesisUtterance');
+    Object.defineProperty(globalThis.window, 'speechSynthesis', {
+      configurable: true,
+      get() {
+        speechAccessCount += 1;
+        throw new Error('Forbidden access to window.speechSynthesis');
+      }
+    });
+    Object.defineProperty(globalThis.window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      get() {
+        speechAccessCount += 1;
+        throw new Error('Forbidden access to window.SpeechSynthesisUtterance');
+      }
+    });
+
+    const savedFoleyCtx = sfx.ctx;
+    const savedFoleySynth = sfx.synth;
+    const savedFoleyMuted = sfx.muted;
+    const savedFoleyVol = sfx.volume;
+    const prevWinAudioCtx = globalThis.window.AudioContext;
+
+    try {
+      // 17a. Headless Foley safety (no AudioContext)
+      globalThis.window.AudioContext = null;
+      const headlessAudio = new ArcadeAudio();
+      assert(headlessAudio.init() === false, 'Headless ArcadeAudio.init() must return false');
+      headlessAudio.swing(true);
+      headlessAudio.thermobaricBoom();
+      headlessAudio.announce('MISSION 1, START!');
+      headlessAudio.setVolume(0.75);
+      const hlAudioDiag = headlessAudio.getDiagnostics();
+      assert(
+        hlAudioDiag.ready === false &&
+          hlAudioDiag.volume === 0.75 &&
+          hlAudioDiag.activeVoices === 0 &&
+          hlAudioDiag.bufferAllocations === 0 &&
+          hlAudioDiag.cuesTriggered === 0,
+        `Unexpected headless ArcadeAudio diagnostics: ${JSON.stringify(hlAudioDiag)}`
+      );
+
+      // 17b. Archetype classification & mock AudioContext verification across all 22 foley cues + announce()
+      let foleyCtx = null;
+      globalThis.window.AudioContext = class MockFoleyAudioContext {
+        constructor() {
+          foleyCtx = createMockAudioContext();
+          return foleyCtx;
+        }
+      };
+
+      sfx.ctx = null;
+      sfx.synth = createDSPSynth();
+      sfx.muted = false;
+      sfx.volume = 1.0;
+      sfx.bgm.synth = sfx.synth;
+      sfx.foley = new ArcadeFoley(sfx.synth, () => sfx.init());
+      assert(sfx.init() === true && foleyCtx && sfx.ctx === foleyCtx, 'Failed to init sfx with MockFoleyAudioContext');
+
+      const permanentBusNodes = foleyCtx.createdNodes.length;
+      assert(
+        sfx.getDiagnostics().bufferAllocations === 4 && foleyCtx.bufferCreateCalls === 4,
+        `Expected 4 pre-baked buffers on init, got diag=${sfx.getDiagnostics().bufferAllocations}, ctx=${foleyCtx.bufferCreateCalls}`
+      );
+
+      const expectedArchetypes = [
+        ['SUPER DURIAN FEVER!', 'FEVER_OVERHEAT'],
+        ['SUPER WOK HEI FURY!', 'FEVER_OVERHEAT'],
+        ['TEH TARIK LIGHTNING RUSH!', 'FEVER_OVERHEAT'],
+        ['PHOENIX DURIAN REVIVE!', 'FEVER_OVERHEAT'],
+        ['MISSION 1, START!', 'MISSION_START'],
+        ['WARNING! GIANT ALIEN BOSS APPROACHING!', 'BOSS_WARNING'],
+        ['DANGER! EMPEROR MUTATED!', 'BOSS_WARNING'],
+        ['HEAVY DURIAN WEAPON!', 'HEAVY_DURIAN_WEAPON'],
+        ['IRON DURIAN!', 'HEAVY_DURIAN_WEAPON'],
+        ['WOK MECH ONLINE!', 'HEAVY_DURIAN_WEAPON'],
+        ['PENANG IS LIBERATED! MISSION COMPLETE!', 'CLEAR_VICTORY'],
+        ['MISSION COMPLETE!', 'CLEAR_VICTORY'],
+        ['THANK YOU!', 'THANK_YOU_POW'],
+        ['GAME OVER!', 'GAME_OVER'],
+        ['ARCADE BONUS!', 'DEFAULT']
+      ];
+      for (const [text, expected] of expectedArchetypes) {
+        const actual = classifyVoiceArchetype(text);
+        assert(actual === expected, `Archetype mismatch for "${text}": expected ${expected}, got ${actual}`);
+      }
+      assert(VOICE_ARCHETYPES.length === 8, `Expected 8 voice archetypes, got ${VOICE_ARCHETYPES.length}`);
+
+      const foleyInvocations = [
+        ['swing(false)', () => sfx.swing(false)],
+        ['swing(true)', () => sfx.swing(true)],
+        ['spinTick()', () => sfx.spinTick()],
+        ['hitMeat(false)', () => sfx.hitMeat(false)],
+        ['hitMeat(true)', () => sfx.hitMeat(true)],
+        ['deflect()', () => sfx.deflect()],
+        ['gatling()', () => sfx.gatling()],
+        ['mortarLaunch()', () => sfx.mortarLaunch()],
+        ['zap()', () => sfx.zap()],
+        ['freezeShatter()', () => sfx.freezeShatter()],
+        ['thermobaricBoom()', () => sfx.thermobaricBoom()],
+        ['explosion(false)', () => sfx.explosion(false)],
+        ['explosion(true)', () => sfx.explosion(true)],
+        ['gasBurst()', () => sfx.gasBurst()],
+        ['eatDurian()', () => sfx.eatDurian()],
+        ['overheat()', () => sfx.overheat()],
+        ['overheat(custom)', () => sfx.overheat('SUPER WOK HEI FURY!')],
+        ['pickup()', () => sfx.pickup()],
+        ['pickup(cueText)', () => sfx.pickup('IRON DURIAN!')],
+        ['coin()', () => sfx.coin()],
+        ['menuMove()', () => sfx.menuMove()],
+        ['menuConfirm()', () => sfx.menuConfirm()],
+        ['stageClearFanfare()', () => sfx.stageClearFanfare()],
+        ['alienScream()', () => sfx.alienScream()],
+        ['alienShoot()', () => sfx.alienShoot()],
+        ['playerHurt()', () => sfx.playerHurt()],
+        ['jump()', () => sfx.jump()]
+      ];
+
+      for (const [label, invoke] of foleyInvocations) {
+        const before = sfx.getDiagnostics().createdVoices;
+        invoke();
+        const after = sfx.getDiagnostics();
+        assert(after.createdVoices > before, `Foley cue ${label} did not create DSPSynth voices`);
+        assert(after.activeVoices <= MAX_ACTIVE_VOICES, `Foley cue ${label} exceeded voice ceiling`);
+        assert(after.bufferAllocations === 4 && foleyCtx.bufferCreateCalls === 4, `Foley cue ${label} allocated per-SFX buffer`);
+        foleyCtx.flushAllSources();
+        assert(sfx.getDiagnostics().activeVoices === 0, `Foley cue ${label} left activeVoices > 0 after flush`);
+      }
+
+      for (const [cueText, expectedArchetype] of expectedArchetypes) {
+        const beforeNodes = foleyCtx.createdNodes.length;
+        const beforeVoices = sfx.getDiagnostics().createdVoices;
+        const resultArchetype = sfx.announce(cueText, 0.78, 1.12);
+        const afterDiag = sfx.getDiagnostics();
+        assert(resultArchetype === expectedArchetype, `announce("${cueText}") returned ${resultArchetype}, expected ${expectedArchetype}`);
+        assert(afterDiag.lastArchetype === expectedArchetype, `getDiagnostics().lastArchetype mismatch`);
+        assert(afterDiag.createdVoices > beforeVoices, `announce("${cueText}") created zero formant voices`);
+        const emittedNodes = foleyCtx.createdNodes.slice(beforeNodes);
+        assert(
+          emittedNodes.some((n) => n.kind === 'waveShaper') &&
+            emittedNodes.some((n) => n.kind === 'biquadFilter' && n.type === 'bandpass'),
+          `announce("${cueText}") must route through bit-crusher WaveShaper and bandpass formant filters`
+        );
+        foleyCtx.flushAllSources();
+        assert(sfx.getDiagnostics().activeVoices === 0, `announce("${cueText}") left activeVoices > 0`);
+      }
+
+      // 17c. [M] Mute / Unmute cycling across dry SFX, BGM stems, and reverb/delay tails + setVolume
+      api.loadMission(0, 'ah_keong');
+      G.combo = 24;
+      G.hero.overheatTimer = 4.0;
+      for (let f = 0; f < 30; f++) {
+        api.stepFrames(1);
+        foleyCtx.advanceTo(foleyCtx.currentTime + 1 / 60);
+      }
+      sfx.thermobaricBoom();
+      sfx.announce('SUPER DURIAN FEVER!');
+      assert(sfx.synth.masterGain.gain.value > 0, 'masterGain must be audible before mute');
+      assert(sfx.synth.delayWetGain.gain.value > 0, 'delayWetGain must be audible before mute');
+      assert(sfx.synth.reverbWetGain.gain.value > 0, 'reverbWetGain must be audible before mute');
+      const liveDiag = sfx.getDiagnostics();
+      assert(
+        liveDiag.bgm && liveDiag.bgm.currentTrack === 'stage1' && liveDiag.bgm.stems.solo > 0,
+        `sfx.getDiagnostics().bgm mismatch: ${JSON.stringify(liveDiag)}`
+      );
+
+      tapKey('KeyM');
+      assert(sfx.muted === true && sfx.synth.muted === true, '[M] key must mute sfx and DSPSynth');
+      assert(sfx.synth.masterGain.gain.value === 0, '[M] mute must silence masterGain (dry + stems)');
+      assert(sfx.synth.delayWetGain.gain.value === 0, '[M] mute must silence delayWetGain tail');
+      assert(sfx.synth.reverbWetGain.gain.value === 0, '[M] mute must silence reverbWetGain tail');
+
+      const voicesAtMute = sfx.getDiagnostics().createdVoices;
+      sfx.explosion(true);
+      sfx.announce('WARNING! GIANT ALIEN BOSS APPROACHING!');
+      for (let f = 0; f < 10; f++) {
+        api.stepFrames(1);
+        foleyCtx.advanceTo(foleyCtx.currentTime + 1 / 60);
+      }
+      assert(sfx.getDiagnostics().createdVoices === voicesAtMute, 'No new SFX or BGM voices may spawn while muted');
+
+      assert(sfx.setVolume(0.62) === 0.62, 'setVolume(0.62) failed');
+      assert(sfx.synth.masterGain.gain.value === 0, 'setVolume while muted must preserve silent masterGain');
+      assert(sfx.setVolume(1.5) === 1 && sfx.setVolume(-0.2) === 0 && sfx.setVolume(0.62) === 0.62, 'setVolume clamping failed');
+      assert(sfx.setVolume(Number.NaN) === 0.62, 'setVolume(NaN) should keep current volume');
+
+      tapKey('KeyM');
+      assert(sfx.muted === false && sfx.synth.muted === false, 'Second [M] key must unmute sfx and DSPSynth');
+      assert(Math.abs(sfx.synth.masterGain.gain.value - 0.62) < 1e-6, 'Unmute must restore masterVolume');
+      assert(sfx.synth.delayWetGain.gain.value > 0, 'Unmute must restore delayWetGain');
+      assert(sfx.synth.reverbWetGain.gain.value > 0, 'Unmute must restore reverbWetGain');
+
+      api.stepFrames(5);
+      sfx.hitMeat(true);
+      foleyCtx.advanceTo(foleyCtx.currentTime + 5 / 60);
+      assert(sfx.getDiagnostics().createdVoices > voicesAtMute, 'Voices must resume spawning after unmute');
+
+      sfx.setVolume(1.0);
+      sfx.bgm.stop();
+      foleyCtx.flushAllSources();
+
+      // 17c-bis. Low sampleRate (22050 Hz) Nyquist safety for Foley + Formant Announcer
+      const lowSrFoleyCtx = createMockAudioContext(22050);
+      const lowSrSynth = createDSPSynth({ audioContext: lowSrFoleyCtx });
+      const lowSrFoley = new ArcadeFoley(lowSrSynth);
+      lowSrFoley.thermobaricBoom();
+      lowSrFoley.freezeShatter();
+      lowSrFoley.deflect();
+      lowSrFoley.announce('WARNING! GIANT ALIEN BOSS APPROACHING!', 0.65, 1.02);
+      lowSrFoleyCtx.flushAllSources();
+      assert(lowSrSynth.getDiagnostics().activeVoices === 0, 'Low-SR foley voices did not dispose cleanly');
+
+      // 17d. 320-second (5m 20s) combined AdaptiveBGM + rapid combat Foley & Announcer stress test
+      const dt = 1 / 60;
+      const stressTracks = ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'boss', 'shop', 'title'];
+      const stressCalls = [
+        () => sfx.gatling(),
+        () => sfx.spinTick(),
+        () => sfx.swing(false),
+        () => sfx.swing(true),
+        () => sfx.hitMeat(false),
+        () => sfx.hitMeat(true),
+        () => sfx.deflect(),
+        () => sfx.zap(),
+        () => sfx.freezeShatter(),
+        () => sfx.gasBurst(),
+        () => sfx.mortarLaunch(),
+        () => sfx.explosion(false),
+        () => sfx.explosion(true),
+        () => sfx.thermobaricBoom(),
+        () => sfx.eatDurian(),
+        () => sfx.coin(),
+        () => sfx.jump(),
+        () => sfx.alienShoot(),
+        () => sfx.alienScream(),
+        () => sfx.playerHurt(),
+        () => sfx.pickup('RED PRAWN BLAST!'),
+        () => sfx.overheat('SUPER JELAK FEVER!'),
+        () => sfx.stageClearFanfare(),
+        () => sfx.menuMove(),
+        () => sfx.menuConfirm()
+      ];
+      const stressCues = [
+        'MISSION 1, START!',
+        'WARNING! GIANT ALIEN BOSS APPROACHING!',
+        'SUPER DURIAN FEVER!',
+        'IRON DURIAN!',
+        'THANK YOU!',
+        'MISSION COMPLETE!',
+        'GAME OVER!'
+      ];
+
+      let combinedSeconds = 0;
+      const ticksPerTrack = 40 * 60;
+      for (let tIdx = 0; tIdx < stressTracks.length; tIdx++) {
+        sfx.bgm.play(stressTracks[tIdx]);
+        for (let f = 0; f < ticksPerTrack; f++) {
+          const sec = f * dt;
+          sfx.bgm.setAdaptiveState({
+            combo: sec > 12 ? 22 : sec > 6 ? 10 : 0,
+            overheat: sec >= 15 && sec < 23,
+            bossPhase: stressTracks[tIdx] === 'boss' && sec > 20 ? 3 : sec > 18 ? 2 : 0,
+            paused: sec >= 28 && sec < 30,
+            criticalHp: sec >= 33 && sec < 36
+          });
+
+          if (f === 1200) {
+            assert(sfx.toggleMute() === true, 'Stress mute toggle failed');
+          } else if (f === 1320) {
+            assert(sfx.toggleMute() === false, 'Stress unmute toggle failed');
+          }
+
+          sfx.bgm.update(dt);
+          if (f % 5 === 0) {
+            stressCalls[(f / 5 + tIdx) % stressCalls.length]();
+          }
+          if (f % 180 === 45) {
+            sfx.announce(stressCues[(Math.floor(f / 180) + tIdx) % stressCues.length]);
+          }
+
+          foleyCtx.advanceTo(foleyCtx.currentTime + dt);
+          combinedSeconds += dt;
+
+          const curDiag = sfx.getDiagnostics();
+          assert(
+            curDiag.activeVoices <= MAX_ACTIVE_VOICES,
+            `Combined BGM+SFX exceeded voice ceiling at ${combinedSeconds.toFixed(2)}s: ${curDiag.activeVoices}`
+          );
+        }
+      }
+
+      if (sfx.muted) sfx.toggleMute();
+      sfx.bgm.stop();
+      foleyCtx.flushAllSources();
+
+      const finalDiag = sfx.getDiagnostics();
+      assert(combinedSeconds >= 300, `Expected >= 300s combined stress test, got ${combinedSeconds}`);
+      assert(finalDiag.activeVoices === 0, `Expected activeVoices === 0 after stress flush, got ${finalDiag.activeVoices}`);
+      assert(
+        finalDiag.bufferAllocations === 4 && foleyCtx.bufferCreateCalls === 4,
+        `Buffer leak in combined stress test: diag=${finalDiag.bufferAllocations}, ctx=${foleyCtx.bufferCreateCalls}`
+      );
+      assert(
+        finalDiag.createdVoices === finalDiag.disposedVoices && finalDiag.createdVoices > 12000,
+        `Voice disposal mismatch in combined stress test: created=${finalDiag.createdVoices}, disposed=${finalDiag.disposedVoices}`
+      );
+      const allFoleyNodes = foleyCtx.createdNodes.slice(permanentBusNodes);
+      const leakedFoleyNode = allFoleyNodes.find((n) => !n.disconnected);
+      assert(!leakedFoleyNode, `Found undisconnected audio node after 320s combined stress: ${leakedFoleyNode?.kind}`);
+      assert(speechAccessCount === 0, `Detected forbidden speechSynthesis access (${speechAccessCount})`);
+
+      combinedStressSummary = {
+        seconds: Math.round(combinedSeconds),
+        voices: finalDiag.createdVoices,
+        cues: finalDiag.cuesTriggered,
+        announcements: finalDiag.announcementsTriggered,
+        peakVoices: finalDiag.peakVoices,
+        buffers: finalDiag.bufferAllocations
+      };
+    } finally {
+      sfx.bgm.stop();
+      sfx.ctx = savedFoleyCtx;
+      sfx.synth = savedFoleySynth;
+      sfx.bgm.synth = savedFoleySynth;
+      sfx.foley = new ArcadeFoley(savedFoleySynth, () => sfx.init());
+      sfx.muted = savedFoleyMuted;
+      sfx.volume = savedFoleyVol;
+      globalThis.window.AudioContext = prevWinAudioCtx;
+      if (prevSpeechDesc) {
+        Object.defineProperty(globalThis.window, 'speechSynthesis', prevSpeechDesc);
+      } else {
+        delete globalThis.window.speechSynthesis;
+      }
+      if (prevUtteranceDesc) {
+        Object.defineProperty(globalThis.window, 'SpeechSynthesisUtterance', prevUtteranceDesc);
+      } else {
+        delete globalThis.window.SpeechSynthesisUtterance;
+      }
+    }
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine & ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}) verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}) & ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}) verified.`
   );
 }
