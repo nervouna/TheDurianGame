@@ -52,6 +52,7 @@ import {
 } from './enemies.js';
 import { updateBossIntro, updateBossFinisher } from './bosses.js';
 import { openKopitiamShop, loadEndlessWave } from './menus.js';
+import { syncOrbitals, updatePerkSystems } from './perks.js';
 
 export function createHeroEntity(heroId, x, playerIndex = 0) {
   const def = HEROES.find((h) => h.id === heroId) || HEROES[0];
@@ -149,6 +150,7 @@ export function prepareHeroForStage(h, f, spawnX) {
   h.invuln = 1.0;
   h.eatAnim = 0;
   h.hurtTimer = 0;
+  h.tempShieldTimer = 0;
   if (h.hp <= 0) h.hp = Math.round(h.maxHp * 0.6);
   if (hasPerk('nyonya_shield')) h.shield = 30;
   if (hasPerk('thermobaric_master')) h.bioBombs += 2;
@@ -158,6 +160,7 @@ export function prepareHeroForStage(h, f, spawnX) {
     resetHeroAnim(h.anim, spawnX, GROUND_Y, h.facing || 1, h.heroId);
   }
   resetHeroFlail(h, f);
+  syncOrbitals();
 }
 
 function readPlayerControls(p) {
@@ -232,6 +235,13 @@ export function updateSinglePlayer(p, f, dt) {
   if (p.invuln > 0) p.invuln -= dt;
   if (p.eatAnim > 0) p.eatAnim = Math.max(0, p.eatAnim - dt);
   if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+  if (p.tempShieldTimer > 0) {
+    p.tempShieldTimer = Math.max(0, p.tempShieldTimer - dt);
+    if (p.tempShieldTimer === 0 && p.shield > 0) {
+      const floor = hasPerk('nyonya_shield') ? 30 : 0;
+      if (p.shield > floor) p.shield = floor;
+    }
+  }
 
   if (tryMountOrEjectVehicle(p, controls.mountJust)) {
     return;
@@ -351,6 +361,7 @@ export function updatePlaying(dt, rawDt = dt) {
   }
 
   updateVehicles(dt);
+  updatePerkSystems(dt);
   updateCamera(rawDt);
   updateCampaignWaves();
 

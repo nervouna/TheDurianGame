@@ -169,6 +169,14 @@ const {
   classifyVoiceArchetype
 } = await import('../src/audio/foley.js');
 const { ArcadeAudio, sfx } = await import('../src/audio.js');
+const { RUN_PERKS } = await import('../src/progression.js');
+const { spawnEnemy } = await import('../src/sim/enemies.js');
+const {
+  PERK_SYNERGIES,
+  getActiveSynergies,
+  getChoiceSynergies
+} = await import('../src/sim/perks.js');
+const { applyBootQueryParams } = await import('../src/core/bridge.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -189,6 +197,7 @@ const requiredMethods = [
   'jumpToBoss',
   'jumpToVehicleCombat',
   'openTitlePreview',
+  'grantPerk',
   'setInputState',
   'clearInputState'
 ];
@@ -3319,7 +3328,404 @@ function createMockAudioContext(sampleRate = 44100) {
     renderScene(mockCtx, 1024, 576);
   }
 
+  // 20. M5.3 Transformative Build-Breaking Roguelite Perks & Kopitiam Synergies
+  {
+    const expectedPerkIds = [
+      'long_chain',
+      'thermobaric_master',
+      'triple_deflect',
+      'thorny_shrapnel',
+      'thunder_coil',
+      'frost_heart',
+      'jelak_gourmet',
+      'nyonya_shield',
+      'kopi_rush',
+      'uncle_connections',
+      'slug_mechanic',
+      'vampire_pulp',
+      'orbit_satellites',
+      'gravity_vortex'
+    ];
+    for (const id of expectedPerkIds) {
+      assert(RUN_PERKS.some((p) => p.id === id), `Missing expected RUN_PERKS id: ${id}`);
+    }
+    assert(PERK_SYNERGIES.length >= 4, `Expected >= 4 named synergies, got ${PERK_SYNERGIES.length}`);
+    assert(api.grantPerk('nonexistent_perk_id') === null, 'Unknown perk id must return null');
+
+    const clearStageEnemies = () => {
+      for (const w of G.waves) w.spawned = true;
+      G.enemies.length = 0;
+    };
+
+    // 20a. Dual-Orbiting Durian Satellites (orbit_satellites)
+    api.setSeed(4001);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(140);
+    const orbitGrant = api.grantPerk('orbit_satellites');
+    assert(orbitGrant && orbitGrant.ok && G.orbitals.length === 2, 'Expected orbit_satellites to spawn 2 orbitals');
+    const orb0Start = { x: G.orbitals[0].x, y: G.orbitals[0].y };
+    api.stepFrames(10);
+    assert(
+      Math.hypot(G.orbitals[0].x - orb0Start.x, G.orbitals[0].y - orb0Start.y) > 4,
+      'Expected orbitals to continuously orbit around hero'
+    );
+    clearStageEnemies();
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 34, y: GROUND_Y });
+    const orbEnemy = G.enemies[0];
+    const orbEnemyInitHp = orbEnemy.hp;
+    G.bullets.push({
+      x: G.orbitals[0].x,
+      y: G.orbitals[0].y,
+      vx: 0,
+      vy: 0,
+      r: 4,
+      dmg: 12,
+      color: '#ff006e',
+      fromEnemy: true
+    });
+    api.stepFrames(18);
+    assert(orbEnemy.hp < orbEnemyInitHp, 'Expected orbiting durian satellites to deal contact damage to nearby enemy');
+    assert(G.bullets.length === 0, 'Expected orbiting durian satellite to smash enemy bullet on contact');
+
+    // 20b. High-Voltage Durian Pylon Tethers (thunder_coil)
+    api.setSeed(4002);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('thunder_coil');
+    clearStageEnemies();
+
+    api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyS: true } });
+    api.stepFrames(13);
+    api.clearInputState();
+    assert(G.pylons.length === 1, `Expected 1st slam to plant 1 pylon, got ${G.pylons.length}`);
+
+    api.setHeroX(260);
+    api.stepFrames(2);
+    api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyS: true } });
+    api.stepFrames(13);
+    api.clearInputState();
+    assert(G.pylons.length >= 2, `Expected 2nd slam to plant >= 2 pylons, got ${G.pylons.length}`);
+
+    const pySorted = [...G.pylons].sort((a, b) => a.x - b.x);
+    const tetherMidX = (pySorted[0].x + pySorted[1].x) * 0.5;
+    spawnEnemy({ type: 'crab_mech', x: tetherMidX, y: GROUND_Y });
+    const tetherVictim = G.enemies[G.enemies.length - 1];
+    const tetherVictimHp0 = tetherVictim.hp;
+    api.stepFrames(18);
+    assert(
+      tetherVictim.hp < tetherVictimHp0,
+      `Expected pylon lightning tether to damage enemy between pylons (${tetherVictim.hp} < ${tetherVictimHp0})`
+    );
+    assert(tetherVictim.stunTimer > 0, 'Expected pylon lightning tether to stun enemy');
+
+    for (const px of [330, 410]) {
+      api.setHeroX(px);
+      api.stepFrames(2);
+      api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+      api.stepFrames(1);
+      api.setInputState({ keys: { KeyS: true } });
+      api.stepFrames(13);
+      api.clearInputState();
+    }
+    assert(G.pylons.length === 3, `Expected active pylons capped at 3 per player, got ${G.pylons.length}`);
+
+    // 20c. Gravity-Vortex Windmill Spin (gravity_vortex)
+    api.setSeed(4003);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('gravity_vortex');
+    clearStageEnemies();
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 108, y: GROUND_Y });
+    const vEnemy = G.enemies[0];
+    const vBullet = {
+      x: G.hero.x + 112,
+      y: GROUND_Y - 24,
+      vx: -6,
+      vy: 0,
+      r: 4,
+      dmg: 12,
+      color: '#ff006e',
+      fromEnemy: true
+    };
+    G.bullets.push(vBullet);
+    const enemyDist0 = Math.abs(vEnemy.x - G.hero.x);
+    const bulletDist0 = Math.hypot(vBullet.x - G.hero.x, vBullet.y - (G.hero.y - 22));
+
+    api.setInputState({ keys: { KeyJ: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyJ: true } });
+    api.stepFrames(22);
+    assert(G.vortexFields.some((vf) => vf.active), 'Expected active vortex field during sustained spin');
+    const enemyDist1 = Math.abs(vEnemy.x - G.hero.x);
+    const bulletDist1 = G.bullets.includes(vBullet)
+      ? Math.hypot(vBullet.x - G.hero.x, vBullet.y - (G.hero.y - 22))
+      : 0;
+    assert(
+      enemyDist1 < enemyDist0 - 20,
+      `Expected gravity_vortex spin to pull enemy inward (${enemyDist0} -> ${enemyDist1})`
+    );
+    assert(
+      bulletDist1 < bulletDist0 - 20,
+      `Expected gravity_vortex spin to pull bullet inward (${bulletDist0} -> ${bulletDist1})`
+    );
+
+    const enemyHpBeforeRelease = vEnemy.hp;
+    api.clearInputState();
+    api.stepFrames(2);
+    assert(
+      G.vortexFields.some((vf) => vf.blast),
+      'Expected gravity_vortex release to emit radial vortex implosion blast'
+    );
+    assert(
+      vEnemy.hp < enemyHpBeforeRelease,
+      'Expected gravity_vortex implosion blast to damage nearby enemy'
+    );
+
+    // 20d. Piercing Wok-Parry Laser Beam (triple_deflect)
+    api.setSeed(4004);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('triple_deflect');
+    clearStageEnemies();
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 150, y: GROUND_Y });
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 310, y: GROUND_Y });
+    const lineE1 = G.enemies[0];
+    const lineE2 = G.enemies[1];
+    const lineHp1 = lineE1.hp;
+    const lineHp2 = lineE2.hp;
+
+    G.bullets.push({
+      x: G.hero.x + 68,
+      y: GROUND_Y - 24,
+      vx: -120,
+      vy: 0,
+      r: 4,
+      dmg: 12,
+      color: '#ff006e',
+      fromEnemy: true
+    });
+    api.setInputState({ justPressed: { KeyJ: true } });
+    let beamFired = false;
+    for (let f = 0; f < 10; f++) {
+      api.stepFrames(1);
+      api.clearInputState();
+      if (G.parryBeams.length >= 1) {
+        beamFired = true;
+        break;
+      }
+    }
+    assert(beamFired, 'Expected triple_deflect parry to spawn piercing G.parryBeams beam');
+    assert(
+      lineE1.hp < lineHp1 && lineE2.hp < lineHp2,
+      `Expected piercing Wok-Parry beam to damage multiple enemies in line (${lineE1.hp}/${lineHp1}, ${lineE2.hp}/${lineHp2})`
+    );
+    assert(
+      G.friendlyProjectiles.some((fp) => fp.homing),
+      'Expected triple_deflect to also launch homing counter projectiles'
+    );
+
+    // 20e. Nuclear Eject Trishaw (slug_mechanic)
+    api.setSeed(4005);
+    api.jumpToVehicleCombat(0, 'ah_keong');
+    api.grantPerk('slug_mechanic');
+    assert(G.hero.vehicle.maxHp === Math.round(125 * 1.6), 'Expected slug_mechanic to boost vehicle maxHp +60%');
+    clearStageEnemies();
+    const distantX = G.hero.x + 255;
+    spawnEnemy({ type: 'crab_mech', x: distantX, y: GROUND_Y });
+    const nukeVictim = G.enemies[0];
+    const nukeVictimHp0 = nukeVictim.hp;
+
+    tapKey('KeyF');
+    assert(G.hero.shield >= 35, `Expected nuclear eject to grant pilot Nyonya shield, got ${G.hero.shield}`);
+    let peakNukeShockR = 0;
+    for (let f = 0; f < 32; f++) {
+      api.stepFrames(1);
+      for (const sw of G.shockwaves) {
+        if (sw.radial) peakNukeShockR = Math.max(peakNukeShockR, sw.maxR || 0);
+      }
+    }
+    assert(peakNukeShockR >= 170, `Expected nuclear eject shockwave radius >= 170, got ${peakNukeShockR}`);
+    assert(G.vehicles.length === 0, 'Expected ejected Trishaw to detonate and despawn');
+    assert(
+      nukeVictim.hp < nukeVictimHp0,
+      `Expected nuclear blast to damage distant enemy (~152px from blast), hp=${nukeVictim.hp}/${nukeVictimHp0}`
+    );
+
+    // 20f. Bio-Fire Cascade (thermobaric_master)
+    api.setSeed(4006);
+    api.loadMission(0, 'ah_keong');
+    api.grantPerk('thermobaric_master');
+    api.setHeroX(355);
+    api.stepFrames(2);
+    tapKey('Digit3');
+    api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyS: true } });
+    api.stepFrames(14);
+    api.clearInputState();
+
+    tapKey('Digit4');
+    api.setInputState({ keys: { KeyS: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyS: true } });
+    let sawClusterBombs = false;
+    for (let f = 0; f < 16; f++) {
+      api.stepFrames(1);
+      if (G.bombs.filter((b) => b.kind === 'ember_cluster').length >= 3) {
+        sawClusterBombs = true;
+      }
+    }
+    api.clearInputState();
+    assert(sawClusterBombs, 'Expected thermobaric_master blast to scatter 3 ember_cluster bombs');
+    api.stepFrames(45);
+    assert(
+      G.firePools.length >= 2,
+      `Expected cluster ember bombs to create cascading fire pools (>= 2), got ${G.firePools.length}`
+    );
+
+    // 20g. Synergy Detection, Synergy Gameplay Triggers, Dynamic Lights & Shop UI Callouts
+    const stormActive = getActiveSynergies(['gravity_vortex', 'thunder_coil']);
+    assert(stormActive.some((s) => s.id === 'storm_vortex'), 'Expected STORM VORTEX active synergy');
+    const stormChoice = getChoiceSynergies('gravity_vortex', [{ id: 'thunder_coil' }]);
+    assert(stormChoice.some((s) => s.id === 'storm_vortex'), 'Expected getChoiceSynergies to detect STORM VORTEX');
+    assert(
+      getChoiceSynergies('triple_deflect', [{ id: 'orbit_satellites' }]).some((s) => s.id === 'solar_aegis'),
+      'Expected getChoiceSynergies to detect SOLAR AEGIS'
+    );
+    assert(
+      getChoiceSynergies('thermobaric_master', [{ id: 'slug_mechanic' }]).some((s) => s.id === 'nuclear_hawker'),
+      'Expected getChoiceSynergies to detect NUCLEAR HAWKER'
+    );
+    assert(
+      getChoiceSynergies('frost_heart', [{ id: 'orbit_satellites' }]).some((s) => s.id === 'cryo_orbit'),
+      'Expected getChoiceSynergies to detect CRYO ORBIT'
+    );
+
+    // Synergy trigger check: STORM VORTEX triggers chain lightning on vortex release
+    api.setSeed(4007);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('gravity_vortex');
+    api.grantPerk('thunder_coil');
+    clearStageEnemies();
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 80, y: GROUND_Y });
+    api.setInputState({ keys: { KeyJ: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyJ: true } });
+    api.stepFrames(22);
+    api.clearInputState();
+    api.stepFrames(1);
+    assert(G.lightningArcs.length >= 1, 'Expected STORM VORTEX release to trigger chain lightning arcs');
+
+    // Synergy trigger check: SOLAR AEGIS deflects bullet & fires golden homing counter bolt
+    api.setSeed(4010);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('orbit_satellites');
+    api.grantPerk('triple_deflect');
+    clearStageEnemies();
+    G.props.length = 0;
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 120, y: GROUND_Y });
+    G.bullets.push({
+      x: G.orbitals[0].x,
+      y: G.orbitals[0].y,
+      vx: 0,
+      vy: 0,
+      r: 4,
+      dmg: 12,
+      color: '#ff006e',
+      fromEnemy: true
+    });
+    api.stepFrames(2);
+    assert(
+      G.bullets.some((b) => b.deflected) && G.friendlyProjectiles.some((fp) => fp.homing),
+      'Expected SOLAR AEGIS orbital intercept to deflect bullet and launch homing counter bolt'
+    );
+
+    // Synergy trigger check: CRYO ORBIT freezes enemy on orbital contact
+    api.setSeed(4008);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(150);
+    api.grantPerk('orbit_satellites');
+    api.grantPerk('frost_heart');
+    clearStageEnemies();
+    spawnEnemy({ type: 'crab_mech', x: G.hero.x + 34, y: GROUND_Y });
+    api.stepFrames(16);
+    assert(G.enemies[0].freezeTimer > 0, 'Expected CRYO ORBIT synergy to freeze enemy on satellite contact');
+
+    // Synergy trigger check: NUCLEAR HAWKER spawns 6 ember bombs + fire pool on eject
+    api.setSeed(4009);
+    api.jumpToVehicleCombat(0, 'ah_keong');
+    api.grantPerk('slug_mechanic');
+    api.grantPerk('thermobaric_master');
+    clearStageEnemies();
+    tapKey('KeyF');
+    let hawkerEmbers = 0;
+    for (let f = 0; f < 30; f++) {
+      api.stepFrames(1);
+      hawkerEmbers = Math.max(hawkerEmbers, G.bombs.filter((b) => b.kind === 'ember_cluster').length);
+    }
+    assert(hawkerEmbers >= 6, `Expected NUCLEAR HAWKER synergy to spawn 6 ember cluster bombs, got ${hawkerEmbers}`);
+    assert(G.firePools.length >= 1, 'Expected NUCLEAR HAWKER synergy to leave fire pool on nuke');
+
+    // Dynamic lights & rendering with all perk visuals active
+    G.pylons.push({ ownerIndex: 0, x: G.camX + 160, y: GROUND_Y, life: 5, maxLife: 12, age: 1, zapCd: 0 });
+    G.pylons.push({ ownerIndex: 0, x: G.camX + 260, y: GROUND_Y, life: 5, maxLife: 12, age: 1, zapCd: 0 });
+    G.parryBeams.push({ x1: G.camX + 140, x2: G.camX + 510, y: GROUND_Y - 24, dir: 1, width: 18, life: 0.3, maxLife: 0.36 });
+    G.vortexFields.push({ ownerIndex: 0, x: G.camX + 200, y: GROUND_Y - 22, radius: 110, charge: 0.7, active: true, blast: false });
+    const perkLights = collectFrameLights(G);
+    assertValidLightPack(perkLights, 'perks-all-active');
+    const mockPerkSceneCtx = makeMockCanvas(1024, 576).getContext('2d');
+    renderScene(mockPerkSceneCtx, 1024, 576);
+
+    // Kopitiam Shop render with active synergy header pill + draft synergy callout badge
+    api.openShopPreview();
+    api.grantPerk('thunder_coil');
+    api.grantPerk('gravity_vortex');
+    G.perkDraftChoices = [
+      RUN_PERKS.find((p) => p.id === 'triple_deflect'),
+      RUN_PERKS.find((p) => p.id === 'orbit_satellites'),
+      RUN_PERKS.find((p) => p.id === 'frost_heart')
+    ];
+    const shopTextSpy = [];
+    const baseShopCtx = makeMockCanvas(1024, 576).getContext('2d');
+    const shopCtx = {
+      ...baseShopCtx,
+      canvas: { width: 1024, height: 576 },
+      fillText(txt, x, y) {
+        shopTextSpy.push(String(txt));
+      }
+    };
+    renderUI(shopCtx, 1024, 576);
+    assert(
+      shopTextSpy.some((t) => t.includes('STORM VORTEX')),
+      `Expected Kopitiam Shop header to render active STORM VORTEX pill, saw=${JSON.stringify(shopTextSpy)}`
+    );
+    assert(
+      shopTextSpy.some((t) => t.includes('SYNERGY: VOLTAIC PARRY')),
+      `Expected Kopitiam Shop draft card to render SYNERGY: VOLTAIC PARRY callout, saw=${JSON.stringify(shopTextSpy)}`
+    );
+
+    // Query param boot verification (?scene=mission1&perks=orbit_satellites,gravity_vortex&step=6)
+    const prevLocation = globalThis.window.location;
+    globalThis.window.location = { search: '?scene=mission1&perks=orbit_satellites,gravity_vortex&step=6' };
+    const bootApplied = applyBootQueryParams(api, null, null);
+    globalThis.window.location = prevLocation;
+    const bootSnap = api.getSnapshot();
+    assert(bootApplied === true, 'Expected applyBootQueryParams to apply ?scene&perks');
+    assert(
+      bootSnap.runPerks.includes('orbit_satellites') &&
+        bootSnap.runPerks.includes('gravity_vortex') &&
+        bootSnap.orbitals === 2,
+      `Expected ?perks boot query to grant perks and sync orbitals: ${JSON.stringify(bootSnap)}`
+    );
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers & M5.2 game-feel polish verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers, M5.2 game-feel polish & M5.3 6 transformative perks + Kopitiam synergies verified.`
   );
 }

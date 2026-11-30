@@ -240,7 +240,7 @@ function handleShopMenu(up, down, left, right, confirm, m) {
     if (wasJustPressed('Digit2')) G.shopIndex = 1;
     if (wasJustPressed('Digit3')) G.shopIndex = 2;
 
-    if (m.active && m.y >= 84 && m.y <= 236) {
+    if (m.active && m.y >= 84 && m.y <= 258) {
       for (let i = 0; i < 3; i++) {
         const cx0 = 28 + i * 154;
         if (m.x >= cx0 && m.x <= cx0 + 146) G.shopIndex = i;
