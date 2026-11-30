@@ -1,0 +1,268 @@
+import { W, H, G } from '../core/state.js';
+import {
+  pxRect,
+  getArtCache,
+  drawPenangBackground,
+  drawPlatforms,
+  drawGround,
+  drawHero,
+  drawVehicle,
+  drawDurianFlail,
+  drawDurianBall,
+  drawPOWUncle,
+  drawEnemy,
+  drawProp
+} from '../sprites.js';
+import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
+import { drawHUD, drawOverlay } from '../ui.js';
+import { sfx } from '../audio.js';
+
+function buildUIState() {
+  return {
+    state: G.state,
+    mode: G.mode,
+    time: G.time,
+    hero: G.hero,
+    coopHero: G.coopHero,
+    score: G.score,
+    coins: G.coins,
+    revives: G.revives,
+    combo: G.combo,
+    comboTimer: G.comboTimer,
+    maxStageCombo: G.maxStageCombo,
+    bestRunCombo: G.bestRunCombo,
+    stageIndex: G.stageIndex,
+    endlessWave: G.endlessWave,
+    startStageIdx: G.startStageIdx,
+    selectedHeroIdx: G.selectedHeroIdx,
+    difficultyIdx: G.difficultyIdx,
+    coopEnabled: G.coopEnabled,
+    menuIndex: G.menuIndex,
+    shopIndex: G.shopIndex,
+    pauseIndex: G.pauseIndex,
+    codexTab: G.codexTab,
+    stagePowsRescued: G.stagePowsRescued,
+    lastClearCoins: G.lastClearCoins,
+    lastClearStars: G.lastClearStars,
+    runStarsEarned: G.runStarsEarned,
+    runPerks: G.runPerks,
+    perkDraftChoices: G.perkDraftChoices,
+    bossRef: G.bossRef,
+    bossTitle: G.bossTitle,
+    bannerText: G.bannerText,
+    bannerTimer: G.bannerTimer,
+    toastText: G.toastText,
+    toastTimer: G.toastTimer,
+    muted: sfx.muted,
+    save: G.save
+  };
+}
+
+function drawPickups(ctx) {
+  for (const pk of G.pickups) {
+    const bob = Math.round(Math.sin(G.time * 8 + pk.x) * 2);
+    const py = pk.y - 12 + bob;
+    if (pk.kind === 'pulp') {
+      pxRect(ctx, pk.x - 8, py - 6, 16, 12, '#140f1d');
+      pxRect(ctx, pk.x - 7, py - 5, 14, 10, '#ca8a04');
+      pxRect(ctx, pk.x - 5, py - 3, 10, 6, '#fef08a');
+      pxRect(ctx, pk.x - 3, py - 2, 6, 2, '#ffffff');
+    } else if (pk.kind === 'mangosteen') {
+      pxRect(ctx, pk.x - 7, py - 7, 14, 13, '#140f1d');
+      pxRect(ctx, pk.x - 6, py - 6, 12, 11, '#5a189a');
+      pxRect(ctx, pk.x - 3, py - 9, 6, 3, '#52b788');
+      pxRect(ctx, pk.x - 3, py - 3, 6, 5, '#ffffff');
+    } else if (DURIAN_VARIETIES[pk.kind]) {
+      const v = DURIAN_VARIETIES[pk.kind];
+      pxRect(ctx, pk.x - 10, py - 10, 20, 18, '#140f1d');
+      pxRect(ctx, pk.x - 9, py - 9, 18, 16, '#e9c46a');
+      pxRect(ctx, pk.x - 7, py - 7, 14, 12, '#1d3557');
+      ctx.fillStyle = v.spikeColor;
+      ctx.font = 'bold 9px monospace';
+      ctx.fillText(v.badge, pk.x - 3, py + 2);
+    }
+  }
+}
+
+function drawWorldEntities(ctx, art) {
+  ctx.save();
+  ctx.translate(-Math.round(G.camX), 0);
+
+  for (const fp of G.firePools) {
+    pxRect(ctx, fp.x - fp.width / 2, fp.y - 3, fp.width, 4, '#fb5607');
+    pxRect(ctx, fp.x - fp.width / 3, fp.y - 5, (fp.width * 2) / 3, 3, '#ffbe0b');
+  }
+
+  for (const em of G.enemyMortars) {
+    if (Math.floor(G.time * 16) % 2 === 0) {
+      pxRect(ctx, em.targetX - 10, GROUND_Y - 2, 20, 3, '#ff0054');
+    }
+    pxRect(ctx, em.x - 4, em.y - 4, 8, 8, '#140f1d');
+    pxRect(ctx, em.x - 3, em.y - 3, 6, 6, '#ff9e00');
+  }
+
+  for (const pr of G.props) {
+    drawProp(ctx, pr, G.time);
+  }
+
+  for (const pow of G.pows) {
+    drawPOWUncle(ctx, pow, G.time);
+  }
+
+  for (const v of G.vehicles) {
+    if (!v.rider) drawVehicle(ctx, v, G.time, null);
+  }
+
+  drawPickups(ctx);
+
+  for (const e of G.enemies) {
+    drawEnemy(ctx, e, G.time);
+    if ((e.type === 'crab_mech' || e.type === 'shield_brute') && e.hp < e.maxHp) {
+      pxRect(ctx, e.x - 16, e.y - 46, 32, 4, '#140f1d');
+      pxRect(ctx, e.x - 15, e.y - 45, Math.round(30 * (e.hp / e.maxHp)), 2, '#ff006e');
+    }
+  }
+
+  for (const [pl, fl] of [
+    [G.coopHero, G.coopFlail],
+    [G.hero, G.flail]
+  ]) {
+    if (!pl || pl.hp <= 0) continue;
+    if (pl.vehicle) {
+      drawVehicle(ctx, pl.vehicle, G.time, pl);
+    } else {
+      drawHero(ctx, pl, G.time, fl.state !== 'idle');
+      drawDurianFlail(
+        ctx,
+        pl.x,
+        pl.y,
+        fl,
+        DURIAN_VARIETIES[pl.durianType] || DURIAN_VARIETIES.kampung,
+        pl.overheatTimer > 0,
+        G.time,
+        pl.heroId
+      );
+    }
+  }
+
+  for (const bm of G.bombs) {
+    const vStyle =
+      bm.kind === 'sambal_wok'
+        ? DURIAN_VARIETIES.redprawn
+        : bm.kind === 'teh_mug'
+        ? DURIAN_VARIETIES.bamboo
+        : bm.kind === 'mortar' || bm.kind === 'natural_durian'
+        ? DURIAN_VARIETIES.musang
+        : DURIAN_VARIETIES.bio;
+    drawDurianBall(ctx, bm.x, bm.y, vStyle, bm.rot, bm.kind === 'natural_durian');
+  }
+
+  for (const db of G.debrisList) {
+    const dSpr = art.debris[db.kind] || art.debris.rivet;
+    ctx.save();
+    ctx.translate(Math.round(db.x), Math.round(db.y));
+    const snapRot = Math.round(db.rot / (Math.PI / 4)) * (Math.PI / 4);
+    ctx.rotate(snapRot);
+    ctx.drawImage(dSpr, -(dSpr.width >> 1), -(dSpr.height >> 1));
+    ctx.restore();
+  }
+
+  for (const g of G.gasClouds) {
+    const fade = Math.min(1, g.life / 1.0);
+    for (const pf of g.puffs) {
+      const wx = g.x + pf.ox + Math.sin(G.time * 2.5 + pf.phase) * 5;
+      const wy = g.y + pf.oy - (1 - g.life / g.maxLife) * 14 + Math.cos(G.time * 2 + pf.phase) * 3;
+      ctx.fillStyle = `rgba(158, 240, 26, ${(0.3 * fade).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(Math.round(wx), Math.round(wy), pf.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  for (const arc of G.lightningArcs) {
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(arc.x1, arc.y1);
+    const midX = (arc.x1 + arc.x2) * 0.5 + (Math.random() - 0.5) * 14;
+    const midY = (arc.y1 + arc.y2) * 0.5 + (Math.random() - 0.5) * 14;
+    ctx.lineTo(midX, midY);
+    ctx.lineTo(arc.x2, arc.y2);
+    ctx.stroke();
+  }
+
+  for (const ex of G.explosions) {
+    if (ex.delay > 0) continue;
+    const sheet =
+      ex.style === 'thermobaric'
+        ? art.thermobaricExplosions
+        : ex.style === 'cryo'
+        ? art.cryoExplosions
+        : art.explosions;
+    const spr = sheet[Math.min(7, ex.frame)];
+    const w = Math.round(spr.width * ex.scale);
+    const h = Math.round(spr.height * ex.scale);
+    ctx.drawImage(spr, Math.round(ex.x - w / 2), Math.round(ex.y - h / 2), w, h);
+  }
+
+  for (const fp of G.friendlyProjectiles) {
+    pxRect(ctx, fp.x - fp.r - 1, fp.y - fp.r - 1, fp.r * 2 + 2, fp.r * 2 + 2, '#140f1d');
+    pxRect(ctx, fp.x - fp.r, fp.y - fp.r, fp.r * 2, fp.r * 2, fp.color);
+  }
+
+  for (const b of G.bullets) {
+    pxRect(ctx, b.x - b.r - 1, b.y - b.r - 1, b.r * 2 + 2, b.r * 2 + 2, '#140f1d');
+    pxRect(ctx, b.x - b.r, b.y - b.r, b.r * 2, b.r * 2, b.color);
+    pxRect(ctx, b.x - b.r + 1, b.y - b.r + 1, Math.max(2, b.r * 2 - 2), Math.max(2, b.r * 2 - 2), '#ffffff');
+  }
+
+  for (const pt of G.particles) {
+    pxRect(ctx, pt.x, pt.y, pt.size, pt.size, pt.color);
+  }
+
+  for (const pp of G.popups) {
+    ctx.globalAlpha = Math.min(1, pp.life * 2);
+    ctx.font = `bold ${Math.round(8 * pp.scale)}px "Noto Sans SC", monospace`;
+    ctx.fillStyle = '#140f1d';
+    ctx.fillText(pp.text, Math.round(pp.x - 18) + 1, Math.round(pp.y) + 1);
+    ctx.fillStyle = pp.color;
+    ctx.fillText(pp.text, Math.round(pp.x - 18), Math.round(pp.y));
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+export function renderGame(
+  ctx,
+  canvasWidth = ctx?.canvas?.width || W * 2,
+  canvasHeight = ctx?.canvas?.height || H * 2
+) {
+  if (!ctx) return;
+  const art = getArtCache();
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.scale(canvasWidth / W, canvasHeight / H);
+
+  if (G.shakeTime > 0) {
+    const sx = (Math.random() - 0.5) * G.shakeMag * 2;
+    const sy = (Math.random() - 0.5) * G.shakeMag * 2;
+    ctx.translate(Math.round(sx), Math.round(sy));
+  }
+
+  drawPenangBackground(ctx, G.camX, W, H, G.time, G.currentBiome);
+  drawPlatforms(ctx, G.platforms, G.camX, G.currentBiome, G.time);
+  drawGround(ctx, G.camX, W, GROUND_Y, H, G.time, G.currentBiome);
+
+  drawWorldEntities(ctx, art);
+
+  const gs = buildUIState();
+  if (G.state === 'playing' || G.state === 'paused') {
+    drawHUD(ctx, gs);
+  }
+  if (G.state !== 'playing') {
+    drawOverlay(ctx, gs);
+  }
+
+  ctx.restore();
+}

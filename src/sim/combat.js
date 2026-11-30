@@ -1,0 +1,926 @@
+import { G, W, GRAVITY, hasPerk, triggerAchievement, addShake, addPopup, addCombo, rng } from '../core/state.js';
+import { isKeyDown, getMouseState } from '../core/input.js';
+import { DURIAN_ORDER, DURIAN_VARIETIES, GROUND_Y } from '../world.js';
+import { HEROES, DIFFICULTIES, writeSaveData } from '../progression.js';
+import { sfx } from '../audio.js';
+import {
+  spawnParticles,
+  spawnSNKExplosion,
+  spawnDebris,
+  spawnPickup,
+  awardCoins,
+  damageStreetProp,
+  rescuePow
+} from './props.js';
+import { ejectFromVehicle } from './vehicles.js';
+import { isBossType } from './enemies.js';
+import { checkBossPhaseTransition, handleBossVictory } from './bosses.js';
+
+export function getBaseDamageBonus() {
+  return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
+}
+
+export function triggerThermobaricCombo(gx, gy, baseRadius) {
+  const boost = hasPerk('thermobaric_master') ? 1.45 : 1.0;
+  const r = Math.round(baseRadius * 1.65 * boost);
+  const dmg = Math.round(88 * boost * getBaseDamageBonus());
+
+  sfx.thermobaricBoom();
+  addShake(11, 0.42);
+  G.hitstop = Math.max(G.hitstop, 0.06);
+  spawnSNKExplosion(gx, gy - 12, 6, 30, 1.35, 'thermobaric');
+  spawnParticles(gx, gy - 10, 32, ['#a3e635', '#f72585', '#ffbe0b', '#ffffff'], 60, 250, 240, 3);
+  addPopup(gx, gy - 42, '毒火沼气大轰爆!! THERMOBARIC!!', '#f72585', 1.3);
+  triggerAchievement('thermobaric');
+
+  for (const e of G.enemies) {
+    const d = Math.hypot(e.x - gx, (e.y - e.h * 0.5) - gy);
+    if (d < r + e.w * 0.45) {
+      e.burnTimer = 4.0;
+      e.poisonTimer = 4.0;
+      damageEnemy(e, dmg, Math.sign(e.x - gx) || 1, true);
+    }
+  }
+}
+
+export function spawnBioGasCloud(x, y, radius = 46, duration = 4.8) {
+  const gy = Math.min(y, GROUND_Y - 12);
+  for (let i = G.firePools.length - 1; i >= 0; i--) {
+    const fp = G.firePools[i];
+    if (Math.abs(fp.x - x) < radius + fp.width * 0.5 && gy > GROUND_Y - 68) {
+      G.firePools.splice(i, 1);
+      triggerThermobaricCombo(x, GROUND_Y - 18, radius);
+      return;
+    }
+  }
+
+  sfx.gasBurst();
+  G.gasClouds.push({
+    x,
+    y: gy,
+    radius,
+    life: duration,
+    maxLife: duration,
+    tickTimer: 0,
+    puffs: Array.from({ length: 10 }, (_, idx) => ({
+      ox: (rng() - 0.5) * radius * 1.35,
+      oy: (rng() - 0.6) * radius * 0.85,
+      r: 10 + rng() * 14,
+      phase: idx * 0.85
+    }))
+  });
+  addPopup(x, gy - 24, 'BAU BUSUK! 毒香弥漫!', '#a3e635');
+}
+
+export function spawnFirePool(x, y = GROUND_Y, width = 52) {
+  for (let i = G.gasClouds.length - 1; i >= 0; i--) {
+    const g = G.gasClouds[i];
+    if (Math.abs(g.x - x) < g.radius + width * 0.5) {
+      const gx = g.x;
+      const gr = g.radius;
+      G.gasClouds.splice(i, 1);
+      triggerThermobaricCombo(gx, GROUND_Y - 18, gr);
+      return;
+    }
+  }
+
+  G.firePools.push({
+    x,
+    y,
+    width,
+    life: 3.4,
+    tick: 0
+  });
+}
+
+export function triggerChainLightning(startX, startY, maxTargets = 4, dmg = 28) {
+  sfx.zap();
+  let curX = startX;
+  let curY = startY;
+  const hitIds = new Set();
+
+  for (let step = 0; step < maxTargets; step++) {
+    let best = null;
+    let bestD = 175;
+    for (const e of G.enemies) {
+      if (e.hp <= 0 || hitIds.has(e)) continue;
+      const d = Math.hypot(e.x - curX, (e.y - e.h * 0.5) - curY);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    if (!best) break;
+    hitIds.add(best);
+    const nx = best.x;
+    const ny = best.y - best.h * 0.5;
+    G.lightningArcs.push({ x1: curX, y1: curY, x2: nx, y2: ny, life: 0.2 });
+
+    if (best.shieldHp > 0) best.shieldHp = Math.max(0, best.shieldHp - dmg * 1.5);
+    best.stunTimer = Math.max(best.stunTimer, 0.32);
+    damageEnemy(best, dmg * (best.poisonTimer > 0 ? 1.25 : 1.0), Math.sign(nx - curX) || 1, false);
+    curX = nx;
+    curY = ny;
+  }
+}
+
+export function triggerCryoShatter(e) {
+  e.freezeTimer = 0;
+  sfx.freezeShatter();
+  addShake(5.5, 0.18);
+  spawnSNKExplosion(e.x, e.y - e.h * 0.5, 2, 12, 0.85, 'cryo');
+  spawnDebris(e.x, e.y - 16, 'ice_shard', 5);
+  addPopup(e.x, e.y - e.h - 8, '破冰碎裂!! SHATTER!', '#67e8f9', 1.15);
+  triggerAchievement('cryo_breaker');
+
+  if (hasPerk('frost_heart') && G.hero) {
+    G.hero.hp = Math.min(G.hero.maxHp, G.hero.hp + 5);
+  }
+
+  const shardCount = hasPerk('frost_heart') ? 8 : 5;
+  for (let i = 0; i < shardCount; i++) {
+    const a = (i * Math.PI * 2) / shardCount;
+    G.friendlyProjectiles.push({
+      x: e.x,
+      y: e.y - e.h * 0.5,
+      vx: Math.cos(a) * 240,
+      vy: Math.sin(a) * 240,
+      r: 4,
+      dmg: 22,
+      color: '#67e8f9',
+      life: 0.55
+    });
+  }
+}
+
+export function triggerExplosion(x, y, radius = 68, damage = 65) {
+  for (let i = G.gasClouds.length - 1; i >= 0; i--) {
+    const g = G.gasClouds[i];
+    if (Math.hypot(g.x - x, g.y - y) < radius + g.radius) {
+      const gx = g.x;
+      const gr = g.radius;
+      G.gasClouds.splice(i, 1);
+      triggerThermobaricCombo(gx, GROUND_Y - 18, gr);
+    }
+  }
+
+  sfx.explosion(radius > 50);
+  addShake(7.5, 0.3);
+  G.hitstop = Math.max(G.hitstop, 0.045);
+  spawnSNKExplosion(x, y - 18, 4, 22, 1.2);
+  spawnDebris(x, y - 10, 'rivet', 5);
+  spawnParticles(x, y - 12, 22, ['#ffbe0b', '#fb5607', '#ffffff', '#495057'], 45, 220, 280, 3);
+  addPopup(x, y - 34, 'KABOOM!!', '#ff9f1c', 1.2);
+
+  for (const e of G.enemies) {
+    const dist = Math.hypot(e.x - x, (e.y - e.h * 0.5) - (y - 14));
+    if (dist < radius + e.w * 0.4) {
+      if (e.shieldHp > 0) e.shieldHp = 0;
+      damageEnemy(e, damage, Math.sign(e.x - x) || 1, true);
+    }
+  }
+}
+
+export function damageEnemy(e, dmg, knockDir = 1, isBlast = false) {
+  if (e.hp <= 0) return;
+
+  if (e.freezeTimer > 0 && dmg >= 26 && !isBlast) {
+    dmg *= 1.45;
+    triggerCryoShatter(e);
+  }
+
+  e.hp -= dmg;
+  e.hitFlash = 0.11;
+  addCombo(1);
+
+  if (!isBossType(e.type)) {
+    const kb = e.type === 'crab_mech' || e.type === 'shield_brute' ? 42 : 140;
+    e.vx = knockDir * kb;
+    if (e.type === 'mars_grunt') {
+      e.vy = -88;
+      e.stunTimer = 0.22;
+    }
+  } else {
+    checkBossPhaseTransition(e);
+  }
+
+  if (e.hp <= 0) {
+    G.score += e.score;
+    G.save.totalKills = (G.save.totalKills || 0) + 1;
+    triggerAchievement('first_blood');
+    awardCoins(e.coins || 5, e.x, e.y);
+
+    if (hasPerk('vampire_pulp') && G.combo >= 5) {
+      awardCoins(3, e.x, e.y);
+      if (rng() < 0.22) spawnPickup(e.x, e.y, 'pulp');
+    }
+
+    if (isBossType(e.type) && G.mode !== 'endless') {
+      handleBossVictory(e);
+    } else if (isBossType(e.type) && G.mode === 'endless') {
+      sfx.explosion(true);
+      addShake(11, 0.6);
+      spawnSNKExplosion(e.x, e.y, 8, 42, 1.35);
+      G.save.stars += 2;
+      G.runStarsEarned += 2;
+      writeSaveData(G.save);
+      spawnPickup(e.x, GROUND_Y, 'mangosteen');
+    } else if (e.type === 'crab_mech' || e.type === 'ufo' || e.type === 'sniper_drone') {
+      sfx.explosion(e.type === 'crab_mech');
+      spawnSNKExplosion(e.x, e.y - e.h * 0.5, e.type === 'crab_mech' ? 4 : 2, 18, 1.05);
+      spawnDebris(e.x, e.y - 12, e.type === 'sniper_drone' ? 'wafer' : 'rivet', 4);
+      addPopup(e.x, e.y - e.h, 'WRECKED!', '#ffbe0b');
+      if (rng() < 0.45) {
+        const dropPool = ['musang', 'blackthorn', 'bamboo', 'pulp'];
+        spawnPickup(e.x, e.y, dropPool[Math.floor(rng() * dropPool.length)]);
+      }
+    } else {
+      sfx.alienScream();
+      spawnParticles(e.x, e.y - e.h * 0.5, 18, ['#80ed99', '#c77dff', '#b5e48c', '#ffffff'], 35, 180, 340, 3);
+      const words =
+        e.poisonTimer > 0
+          ? ['CHOKED!', '臭晕了!', 'MELTED!']
+          : ['SPLAT!', 'PADU!', 'SHIOK!', '扁他!'];
+      addPopup(e.x, e.y - e.h, words[Math.floor(rng() * words.length)], '#ffd166');
+      if (rng() < 0.28) {
+        spawnPickup(e.x, e.y, rng() < 0.6 ? 'pulp' : 'bio');
+      }
+    }
+  } else if (!isBlast) {
+    addPopup(e.x + (rng() - 0.5) * 10, e.y - e.h - 4, `-${Math.round(dmg)}`, '#ffffff');
+  }
+}
+
+export function hurtPlayer(p, rawDmg) {
+  if (!p || p.invuln > 0 || G.state !== 'playing') return;
+  const diff = DIFFICULTIES[G.difficultyIdx] || DIFFICULTIES[1];
+  const scaledDmg = Math.max(4, Math.round(rawDmg * diff.dmgMult));
+
+  if (p.vehicle) {
+    p.vehicle.hp -= scaledDmg;
+    p.vehicle.hitFlash = 0.1;
+    p.invuln = 0.35;
+    sfx.hitMeat(false);
+    addShake(3.5, 0.12);
+    if (p.vehicle.hp <= 0) {
+      ejectFromVehicle(p, true);
+    }
+    return;
+  }
+
+  if (p.shield > 0) {
+    const absorbed = Math.min(p.shield, scaledDmg);
+    p.shield -= absorbed;
+    const rem = scaledDmg - absorbed;
+    p.invuln = 0.6;
+    sfx.deflect();
+    addPopup(p.x, p.y - 44, '娘惹盾抵挡!', '#72efdd');
+    if (rem <= 0) return;
+    p.hp = Math.max(0, p.hp - rem);
+  } else {
+    const actual = p.overheatTimer > 0 ? Math.round(scaledDmg * 0.65) : scaledDmg;
+    p.hp = Math.max(0, p.hp - actual);
+    p.invuln = 0.85;
+    sfx.playerHurt();
+    addShake(5, 0.2);
+    addPopup(p.x, p.y - 44, `-${actual} ALAMAK!`, '#ff4d6d');
+  }
+
+  G.combo = 0;
+
+  if (p.hp <= 0 && p.playerIndex === 0) {
+    if (G.revives > 0) {
+      G.revives--;
+      p.hp = p.maxHp;
+      p.invuln = 2.4;
+      G.bullets.length = 0;
+      sfx.overheat('PHOENIX DURIAN REVIVE!');
+      addShake(9, 0.4);
+      spawnSNKExplosion(p.x, p.y - 20, 4, 28, 1.1, 'thermobaric');
+      addPopup(p.x, p.y - 56, `续命金牌发动!! 满血复活! (剩余+${G.revives}UP)`, '#ffd166', 1.25);
+      return;
+    }
+
+    if (G.mode === 'endless') {
+      const waveStars = Math.max(1, Math.floor(G.endlessWave / 2));
+      G.save.stars += waveStars;
+      G.runStarsEarned += waveStars;
+      G.save.bestEndlessWave = Math.max(G.save.bestEndlessWave || 0, G.endlessWave);
+      writeSaveData(G.save);
+    }
+    G.state = 'gameover';
+    sfx.explosion(true);
+    sfx.announce('GAME OVER!', 0.65, 0.95);
+    sfx.bgm.stop();
+  }
+}
+
+export function getAimAngleFor(p) {
+  const m = getMouseState();
+  if (p.playerIndex === 1) {
+    let kx = 0;
+    let ky = 0;
+    if (isKeyDown('ArrowLeft')) kx -= 1;
+    if (isKeyDown('ArrowRight')) kx += 1;
+    if (isKeyDown('ArrowUp')) ky -= 1;
+    if (isKeyDown('ArrowDown')) ky += 1;
+    if (kx !== 0 || ky !== 0) {
+      if (kx === 0) return ky < 0 ? -Math.PI / 2 : Math.PI / 2;
+      return Math.atan2(ky, kx);
+    }
+    return p.facing >= 0 ? -0.12 : Math.PI + 0.12;
+  }
+
+  let kx = 0;
+  let ky = 0;
+  if (isKeyDown('KeyA') || (!G.coopEnabled && isKeyDown('ArrowLeft'))) kx -= 1;
+  if (isKeyDown('KeyD') || (!G.coopEnabled && isKeyDown('ArrowRight'))) kx += 1;
+  if (isKeyDown('KeyW') || (!G.coopEnabled && isKeyDown('ArrowUp'))) ky -= 1;
+  if (isKeyDown('KeyS') || (!G.coopEnabled && isKeyDown('ArrowDown'))) ky += 1;
+
+  if (kx !== 0 || ky !== 0) {
+    if (kx === 0) return ky < 0 ? -Math.PI / 2 : Math.PI / 2;
+    return Math.atan2(ky, kx);
+  }
+
+  if (m.active && m.leftDown) {
+    return Math.atan2(m.y - (p.y - 24), m.x + G.camX - p.x);
+  }
+  return p.facing >= 0 ? -0.12 : Math.PI + 0.12;
+}
+
+export function cycleDurianVariety(p, slotId = null, delta = 1) {
+  if (slotId) {
+    if (p.ammo[slotId] > 0) {
+      p.durianType = slotId;
+      addPopup(p.x, p.y - 46, DURIAN_VARIETIES[slotId].name, DURIAN_VARIETIES[slotId].spikeColor);
+      sfx.menuMove();
+    } else {
+      addPopup(p.x, p.y - 46, '该榴莲弹药用完啦!', '#ff6b6b');
+    }
+    return;
+  }
+  const idx = DURIAN_ORDER.indexOf(p.durianType);
+  for (let step = 1; step <= DURIAN_ORDER.length; step++) {
+    const next = DURIAN_ORDER[(idx + step * delta + DURIAN_ORDER.length * 4) % DURIAN_ORDER.length];
+    if (p.ammo[next] > 0) {
+      p.durianType = next;
+      addPopup(p.x, p.y - 46, DURIAN_VARIETIES[next].name, DURIAN_VARIETIES[next].spikeColor);
+      sfx.menuMove();
+      break;
+    }
+  }
+}
+
+export function consumeVarietyAmmo(p, amount = 1) {
+  const v = p.durianType;
+  if (!DURIAN_VARIETIES[v].infinite) {
+    p.ammo[v] = Math.max(0, p.ammo[v] - amount);
+    if (p.ammo[v] === 0) {
+      p.durianType = 'kampung';
+      addPopup(p.x, p.y - 46, '切回甘榜铁刺榴莲!', '#ecf39e');
+    }
+  }
+}
+
+export function eatDurianHeal(p) {
+  if (p.pulpRations <= 0) {
+    if (p.durianType !== 'kampung' && p.ammo[p.durianType] >= 2) {
+      p.ammo[p.durianType] -= 2;
+      if (p.ammo[p.durianType] <= 0) p.durianType = 'kampung';
+    } else {
+      addPopup(p.x, p.y - 46, '没果肉啦! 砸档口或救阿伯!', '#ff6b6b');
+      return;
+    }
+  } else {
+    p.pulpRations--;
+  }
+
+  sfx.eatDurian();
+  p.eatAnim = 0.5;
+  const healAmt = hasPerk('jelak_gourmet') ? 52 : 35;
+  p.hp = Math.min(p.maxHp, p.hp + healAmt);
+  p.heat = Math.min(100, p.heat + 45);
+
+  spawnDebris(p.x, p.y - 24, 'husk', 2);
+  spawnParticles(p.x + p.facing * 8, p.y - 28, 12, ['#ffd60a', '#fef08a', '#65a30d'], 25, 95, 260, 3);
+  addPopup(p.x, p.y - 48, `炫榴莲! +${healAmt}HP 上火UP!`, '#ff758f');
+
+  if (p.heat >= 100 && p.overheatTimer <= 0) {
+    const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
+    p.overheatTimer = hasPerk('jelak_gourmet') ? 15.5 : 11.0;
+    sfx.overheat(hDef.ultVoice);
+    triggerAchievement('super_jelak');
+    addShake(6, 0.3);
+    addPopup(p.x, p.y - 58, '上火狂暴!! SUPER FEVER!!', '#ffbe0b', 1.25);
+    G.shockwaves.push({ x: p.x, y: p.y, dir: 1, life: 0.45, color: '#ff9f1c' });
+    G.shockwaves.push({ x: p.x, y: p.y, dir: -1, life: 0.45, color: '#ff9f1c' });
+  }
+}
+
+export function throwHeroSubWeapon(p) {
+  if (p.bioBombs <= 0 && p.ammo.bio <= 0) {
+    addPopup(p.x, p.y - 46, '副武器弹药耗尽!', '#a3e635');
+    return;
+  }
+  if (p.bioBombs > 0) p.bioBombs--;
+  else {
+    p.ammo.bio--;
+    if (p.durianType === 'bio' && p.ammo.bio <= 0) p.durianType = 'kampung';
+  }
+
+  sfx.swing(true);
+  const aim = getAimAngleFor(p);
+  const dir = Math.cos(aim) >= 0 ? 1 : -1;
+  p.facing = dir;
+
+  const subType =
+    p.heroId === 'mei_ling' ? 'sambal_wok' : p.heroId === 'anand' ? 'teh_mug' : 'bio_bomb';
+
+  G.bombs.push({
+    kind: subType,
+    x: p.x + dir * 10,
+    y: p.y - 26,
+    vx: Math.cos(aim) * 235 + p.vx * 0.3,
+    vy: Math.min(-145, Math.sin(aim) * 225 - 90),
+    rot: 0
+  });
+}
+
+export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
+  const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
+  const hitR = f.radius * (p.overheatTimer > 0 ? 1.4 : 1.1) + 7;
+  const deflectR = hitR + hDef.deflectBonus;
+  const isCritRoll = rng() < hDef.critChance;
+  const critMult = isCritRoll ? 1.35 : 1.0;
+  const baseDmg =
+    22 *
+    variety.dmgMult *
+    heavyMult *
+    critMult *
+    (p.overheatTimer > 0 ? 1.45 : 1.0) *
+    getBaseDamageBonus();
+
+  for (const b of G.bullets) {
+    if (!b.fromEnemy || b.deflected) continue;
+    const d = Math.hypot(b.x - f.x, b.y - f.y);
+    const meiSpinHit = p.heroId === 'mei_ling' && f.state === 'spin' && Math.hypot(b.x - p.x, b.y - (p.y - 22)) < 50;
+    if (d < deflectR + b.r + 5 || meiSpinHit) {
+      b.deflected = true;
+      b.fromEnemy = false;
+      const a = Math.atan2(b.y - (p.y - 22), b.x - p.x);
+      b.vx = Math.cos(a) * 340;
+      b.vy = Math.sin(a) * 340;
+      b.explosive = p.heroId === 'mei_ling';
+      b.color = p.heroId === 'mei_ling' ? '#ff9f1c' : '#ffd166';
+      sfx.deflect();
+      G.score += 60;
+      addCombo(1);
+      G.save.totalDeflects = (G.save.totalDeflects || 0) + 1;
+      if (G.save.totalDeflects >= 15) triggerAchievement('deflect_ace');
+
+      addPopup(b.x, b.y - 8, p.heroId === 'mei_ling' ? '锅气爆反!!' : '弹反! DEFLECT!', '#ffd166');
+      spawnParticles(b.x, b.y, 8, ['#ffd166', '#ffffff'], 40, 120, 0, 2);
+
+      if (hasPerk('triple_deflect')) {
+        for (const sp of [-0.24, 0.24]) {
+          G.friendlyProjectiles.push({
+            x: b.x,
+            y: b.y,
+            vx: Math.cos(a + sp) * 330,
+            vy: Math.sin(a + sp) * 330,
+            r: 4,
+            dmg: 32,
+            color: '#ffd166',
+            life: 0.9
+          });
+        }
+      }
+    }
+  }
+
+  for (const pow of G.pows) {
+    if (pow.state !== 'tied') continue;
+    if (Math.hypot(pow.x - f.x, (pow.y - 18) - f.y) < hitR + 14) {
+      rescuePow(pow);
+    }
+  }
+
+  for (let i = G.props.length - 1; i >= 0; i--) {
+    const pr = G.props[i];
+    if (f.hitSet.has(pr)) continue;
+    if (Math.hypot(pr.x - f.x, (pr.y - 16) - f.y) < hitR + 18) {
+      f.hitSet.add(pr);
+      damageStreetProp(pr, i, baseDmg, p.x);
+    }
+  }
+
+  for (const e of G.enemies) {
+    if (e.hp <= 0 || f.hitSet.has(e)) continue;
+    const ex = e.x;
+    const ey = e.y - e.h * 0.5;
+    if (Math.hypot(ex - f.x, ey - f.y) < hitR + e.w * 0.46) {
+      f.hitSet.add(e);
+      const knockDir = f.x >= p.x ? 1 : -1;
+
+      if (e.type === 'kamikaze_jelly' && !e.batted) {
+        e.batted = true;
+        e.vx = knockDir * 360;
+        e.vy = -45;
+        sfx.deflect();
+        addPopup(e.x, e.y - 20, 'HOME RUN!! 拍飞自爆水母!', '#ffd166');
+        continue;
+      }
+
+      const fromFront = (p.x - e.x) * e.facing > 0;
+      if (e.type === 'shield_brute' && e.shieldHp > 0 && fromFront && heavyMult < 1.3 && !variety.lightning) {
+        e.shieldHp -= baseDmg * 0.75;
+        sfx.deflect();
+        spawnParticles(f.x, f.y, 6, ['#00f5d4', '#ffffff'], 30, 100, 100, 2);
+        addPopup(e.x, e.y - 42, e.shieldHp <= 0 ? '破盾!! SHIELD BREAK!' : '护盾格挡! 用蓄力重击!', '#00f5d4');
+        continue;
+      }
+
+      const isCrit = heavyMult > 1.2 || variety.id === 'musang' || isCritRoll;
+      sfx.hitMeat(isCrit);
+      G.hitstop = Math.max(G.hitstop, isCrit ? 0.042 : 0.022);
+      addShake(isCrit ? 5.5 : 3.0, 0.14);
+
+      damageEnemy(e, baseDmg, knockDir, false);
+      spawnParticles(f.x, f.y, 10, [variety.pulpColor, variety.spikeColor, '#ffffff'], 40, 155, 280, 3);
+
+      if (hasPerk('thorny_shrapnel') && isCrit) {
+        for (let k = 0; k < 5; k++) {
+          const sa = (k * Math.PI * 2) / 5 + G.time;
+          G.friendlyProjectiles.push({
+            x: f.x,
+            y: f.y,
+            vx: Math.cos(sa) * 250,
+            vy: Math.sin(sa) * 250,
+            r: 3,
+            dmg: 18,
+            color: '#fde047',
+            life: 0.5
+          });
+        }
+      }
+
+      if (variety.bioGas) {
+        e.poisonTimer = 4.5;
+        spawnBioGasCloud(f.x, f.y, 40, 3.8);
+      }
+      if (variety.fireSplash) {
+        e.burnTimer = 3.5;
+        spawnFirePool(e.x, GROUND_Y);
+      }
+      if (variety.lightning || (hasPerk('thunder_coil') && p.swingCount % 3 === 0)) {
+        triggerChainLightning(f.x, f.y, 4, 24 * getBaseDamageBonus());
+      }
+      if (variety.cryo) {
+        e.freezeTimer = isBossType(e.type) ? 1.4 : 3.2;
+        spawnParticles(f.x, f.y, 8, ['#67e8f9', '#ffffff'], 30, 110, 120, 2);
+      }
+    }
+  }
+}
+
+export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
+  const variety = DURIAN_VARIETIES[p.durianType] || DURIAN_VARIETIES.kampung;
+  const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
+  f.radius = variety.radius;
+  const chainMult =
+    hDef.chainMult *
+    (hasPerk('long_chain') ? 1.26 : 1.0) *
+    (p.overheatTimer > 0 ? 1.18 : 1.0);
+  const chainLen = variety.chainLen * chainMult;
+
+  const prevX = f.x;
+  const prevY = f.y;
+
+  f.handOffsetX = p.facing * 8;
+  const anchorX = p.x + f.handOffsetX;
+  const anchorY = p.y - 24;
+
+  if (f.state === 'idle') {
+    const restX = p.x - p.facing * 18;
+    const restY = p.y - 13;
+    f.vx += (restX - f.x) * 26 * dt;
+    f.vy += (restY - f.y) * 26 * dt;
+    f.vx *= Math.pow(0.06, dt);
+    f.vy *= Math.pow(0.06, dt);
+    f.x += f.vx * dt;
+    f.y += f.vy * dt;
+    if (f.y > GROUND_Y - f.radius) f.y = GROUND_Y - f.radius;
+
+    if (attackJust) {
+      f.aimAngle = getAimAngleFor(p);
+      if (Math.cos(f.aimAngle) > 0.15) p.facing = 1;
+      else if (Math.cos(f.aimAngle) < -0.15) p.facing = -1;
+
+      p.swingCount++;
+      f.state = 'swing';
+      f.timer = 0;
+      f.hitSet.clear();
+      sfx.swing(variety.id === 'musang' || p.overheatTimer > 0);
+      consumeVarietyAmmo(p, 1);
+    }
+  } else if (f.state === 'swing') {
+    const dur = 0.2;
+    f.timer += dt;
+    const prog = Math.min(1, f.timer / dur);
+    const arcOffset = (-1.25 + prog * 2.15) * p.facing;
+    const curAngle = f.aimAngle + arcOffset;
+    const reach = chainLen * (0.45 + Math.sin(prog * Math.PI) * 0.72);
+
+    f.x = anchorX + Math.cos(curAngle) * reach;
+    f.y = anchorY + Math.sin(curAngle) * reach;
+
+    if (f.y >= GROUND_Y - f.radius) {
+      f.y = GROUND_Y - f.radius;
+      if (!f.hitSet.has('ground_slam')) {
+        f.hitSet.add('ground_slam');
+        addShake(4, 0.14);
+        spawnParticles(f.x, GROUND_Y, 10, ['#e9c46a', '#adb5bd', variety.spikeColor], 30, 120, 320, 2);
+        if (variety.shockwave || p.overheatTimer > 0) {
+          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: p.facing, life: 0.44, color: '#ffd166' });
+        }
+        if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 12, 44, 4.2);
+        if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+      }
+    }
+
+    checkFlailHits(p, f, variety, 1.0);
+
+    if (f.timer >= dur) {
+      if (attackHeld) {
+        f.state = 'spin';
+        f.spinTime = 0;
+        f.spinSoundTick = 0;
+        f.angle = curAngle;
+        f.hitSet.clear();
+      } else {
+        f.state = 'idle';
+      }
+    }
+  } else if (f.state === 'spin') {
+    const tickRateMult = hasPerk('kopi_rush') ? 0.78 : 1.0;
+    f.spinTime += dt;
+    f.spinSoundTick += dt;
+    const spinSpeed = 16 + Math.min(9, f.spinTime * 6.5);
+    f.angle += spinSpeed * p.facing * dt;
+
+    const spinRadius = chainLen * 0.78;
+    f.x = anchorX + Math.cos(f.angle) * spinRadius;
+    f.y = Math.min(GROUND_Y - f.radius, anchorY + Math.sin(f.angle) * spinRadius);
+
+    if (f.spinSoundTick >= 0.11 * tickRateMult) {
+      f.spinSoundTick = 0;
+      sfx.spinTick();
+      f.hitSet.clear();
+    }
+
+    checkFlailHits(p, f, variety, 0.58);
+
+    if (!attackHeld) {
+      f.state = 'heavy_release';
+      f.timer = 0;
+      f.aimAngle = getAimAngleFor(p);
+      if (Math.cos(f.aimAngle) > 0.15) p.facing = 1;
+      else if (Math.cos(f.aimAngle) < -0.15) p.facing = -1;
+      f.hitSet.clear();
+      sfx.swing(true);
+      consumeVarietyAmmo(p, 1);
+    }
+  } else if (f.state === 'heavy_release') {
+    const dur = 0.26;
+    f.timer += dt;
+    const prog = Math.min(1, f.timer / dur);
+    const ext = Math.sin(prog * Math.PI) * (chainLen * 1.38);
+
+    f.x = anchorX + Math.cos(f.aimAngle) * ext;
+    f.y = anchorY + Math.sin(f.aimAngle) * ext;
+
+    if (f.y >= GROUND_Y - f.radius) {
+      f.y = GROUND_Y - f.radius;
+      if (!f.hitSet.has('heavy_slam')) {
+        f.hitSet.add('heavy_slam');
+        sfx.explosion(false);
+        addShake(6.5, 0.22);
+        spawnSNKExplosion(f.x, GROUND_Y - 12, 1, 6, 0.65);
+        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, color: variety.pulpColor });
+        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, color: variety.pulpColor });
+        if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);
+        if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+      }
+    }
+
+    checkFlailHits(p, f, variety, 1.78);
+
+    if (f.timer >= dur) {
+      f.state = 'idle';
+    }
+  }
+
+  f.speed = Math.hypot(f.x - prevX, f.y - prevY) / Math.max(0.001, dt);
+  f.trail.push({ x: f.x, y: f.y });
+  if (f.trail.length > 5) f.trail.shift();
+}
+
+export function updateShockwaves(dt) {
+  const swDmg = 65 * (hasPerk('long_chain') ? 1.35 : 1.0) * getBaseDamageBonus();
+  for (let i = G.shockwaves.length - 1; i >= 0; i--) {
+    const sw = G.shockwaves[i];
+    sw.x += sw.dir * 275 * dt;
+    sw.life -= dt;
+    spawnParticles(sw.x, sw.y - 3, 1, [sw.color, '#ffffff'], 10, 45, 200, 2);
+    for (const e of G.enemies) {
+      if (Math.abs(e.x - sw.x) < 22 && Math.abs(e.y - sw.y) < 34) {
+        if (e.shieldHp > 0) e.shieldHp = Math.max(0, e.shieldHp - swDmg * dt * 2);
+        damageEnemy(e, swDmg * dt, sw.dir, true);
+      }
+    }
+    if (sw.life <= 0) G.shockwaves.splice(i, 1);
+  }
+}
+
+export function updateFriendlyProjectiles(dt) {
+  for (let i = G.friendlyProjectiles.length - 1; i >= 0; i--) {
+    const fp = G.friendlyProjectiles[i];
+    fp.x += fp.vx * dt;
+    fp.y += fp.vy * dt;
+    fp.life -= dt;
+
+    for (let pi = G.props.length - 1; pi >= 0; pi--) {
+      const pr = G.props[pi];
+      if (Math.hypot(pr.x - fp.x, (pr.y - 16) - fp.y) < 18) {
+        damageStreetProp(pr, pi, fp.dmg, G.hero.x);
+        fp.life = 0;
+        break;
+      }
+    }
+
+    if (fp.life > 0) {
+      for (const e of G.enemies) {
+        if (e.hp <= 0) continue;
+        if (Math.hypot(e.x - fp.x, (e.y - e.h * 0.5) - fp.y) < fp.r + e.w * 0.45) {
+          if (e.type === 'shield_brute' && e.shieldHp > 0 && (fp.vx * e.facing < 0)) {
+            e.shieldHp -= fp.dmg * 0.6;
+          } else {
+            damageEnemy(e, fp.dmg, Math.sign(fp.vx) || 1, false);
+            if (fp.fire) spawnFirePool(e.x, GROUND_Y, 36);
+          }
+          spawnParticles(fp.x, fp.y, 4, [fp.color, '#ffffff'], 25, 90, 120, 2);
+          fp.life = 0;
+          break;
+        }
+      }
+    }
+    if (fp.life <= 0) G.friendlyProjectiles.splice(i, 1);
+  }
+}
+
+export function updateBombs(dt) {
+  for (let i = G.bombs.length - 1; i >= 0; i--) {
+    const bm = G.bombs[i];
+    bm.vy += GRAVITY * (bm.antiAir ? 0.28 : 0.85) * dt;
+    bm.x += bm.vx * dt;
+    bm.y += bm.vy * dt;
+    bm.rot += 11 * dt;
+
+    if (bm.y < -60) {
+      G.bombs.splice(i, 1);
+      continue;
+    }
+
+    let hitSomething = bm.y >= GROUND_Y - 7;
+    for (const e of G.enemies) {
+      if (Math.hypot(e.x - bm.x, (e.y - e.h * 0.5) - bm.y) < e.w * 0.5 + 10) {
+        hitSomething = true;
+        damageEnemy(e, bm.kind === 'natural_durian' ? 75 : 32, Math.sign(bm.vx) || 1, false);
+        break;
+      }
+    }
+
+    if (hitSomething) {
+      if (bm.kind === 'mortar') {
+        triggerExplosion(bm.x, bm.y, 76, 78 * getBaseDamageBonus());
+      } else if (bm.kind === 'sambal_wok') {
+        sfx.explosion(false);
+        spawnDebris(bm.x, bm.y, 'wok', 1);
+        spawnSNKExplosion(bm.x, bm.y - 10, 2, 14, 0.9);
+        spawnFirePool(bm.x, GROUND_Y, 76);
+      } else if (bm.kind === 'teh_mug') {
+        spawnDebris(bm.x, bm.y, 'teacup', 2);
+        triggerChainLightning(bm.x, bm.y - 12, 4, 34 * getBaseDamageBonus());
+        addPopup(bm.x, bm.y - 28, '拉茶雷暴!! TEH ZAP!', '#72efdd');
+      } else if (bm.kind === 'natural_durian') {
+        sfx.hitMeat(true);
+        spawnDebris(bm.x, bm.y, 'husk', 3);
+        addPopup(bm.x, bm.y - 26, '天降神山榴莲!!', '#fde047');
+      } else {
+        spawnDebris(bm.x, bm.y, 'husk', 3);
+        spawnParticles(bm.x, bm.y, 16, ['#a3e635', '#c084fc', '#65a30d'], 35, 140, 260, 3);
+        spawnBioGasCloud(bm.x, Math.min(GROUND_Y - 12, bm.y), 56, 5.5);
+      }
+      G.bombs.splice(i, 1);
+    }
+  }
+}
+
+export function updateEnemyMortars(dt) {
+  for (let i = G.enemyMortars.length - 1; i >= 0; i--) {
+    const em = G.enemyMortars[i];
+    em.vy += GRAVITY * 0.72 * dt;
+    em.x += em.vx * dt;
+    em.y += em.vy * dt;
+    if (em.y >= GROUND_Y - 4) {
+      sfx.explosion(false);
+      spawnSNKExplosion(em.x, GROUND_Y - 12, 2, 10, 0.75);
+      if (Math.hypot(G.hero.x - em.x, G.hero.y - GROUND_Y) < 34) hurtPlayer(G.hero, 15);
+      if (G.coopHero && Math.hypot(G.coopHero.x - em.x, G.coopHero.y - GROUND_Y) < 34) hurtPlayer(G.coopHero, 15);
+      G.enemyMortars.splice(i, 1);
+    }
+  }
+}
+
+export function updateGasClouds(dt) {
+  for (let i = G.gasClouds.length - 1; i >= 0; i--) {
+    const g = G.gasClouds[i];
+    g.life -= dt;
+    g.tickTimer += dt;
+    if (g.tickTimer >= 0.28) {
+      g.tickTimer = 0;
+      for (const e of G.enemies) {
+        const d = Math.hypot(e.x - g.x, (e.y - e.h * 0.45) - g.y);
+        if (d < g.radius + e.w * 0.35) {
+          e.poisonTimer = 2.4;
+          damageEnemy(e, isBossType(e.type) ? 8.0 : 7.0, 0, true);
+        }
+      }
+    }
+    if (g.life <= 0) G.gasClouds.splice(i, 1);
+  }
+}
+
+export function updateFirePools(dt) {
+  for (let i = G.firePools.length - 1; i >= 0; i--) {
+    const fp = G.firePools[i];
+    fp.life -= dt;
+    fp.tick += dt;
+    if (fp.tick >= 0.25) {
+      fp.tick = 0;
+      spawnParticles(fp.x + (rng() - 0.5) * fp.width, fp.y - 2, 2, ['#ffbe0b', '#fb5607', '#ff006e'], 15, 55, -80, 2);
+      for (const e of G.enemies) {
+        if (Math.abs(e.x - fp.x) < fp.width * 0.6 && Math.abs(e.y - fp.y) < 22) {
+          damageEnemy(e, 7.5, 0, true);
+        }
+      }
+    }
+    if (fp.life <= 0) G.firePools.splice(i, 1);
+  }
+}
+
+export function updateBullets(dt) {
+  const activePlayers = G.coopHero && G.coopHero.hp > 0 ? [G.hero, G.coopHero] : [G.hero];
+  for (let i = G.bullets.length - 1; i >= 0; i--) {
+    const b = G.bullets[i];
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+
+    if (b.x < G.camX - 40 || b.x > G.camX + W + 40 || b.y < -30 || b.y > GROUND_Y + 6) {
+      G.bullets.splice(i, 1);
+      continue;
+    }
+
+    if (b.fromEnemy) {
+      for (const pl of activePlayers) {
+        if (!pl) continue;
+        if (Math.hypot(b.x - pl.x, b.y - (pl.y - 20)) < b.r + (pl.vehicle ? 18 : 8)) {
+          hurtPlayer(pl, b.dmg);
+          G.bullets.splice(i, 1);
+          break;
+        }
+      }
+    } else {
+      for (const e of G.enemies) {
+        if (Math.hypot(b.x - e.x, b.y - (e.y - e.h * 0.5)) < b.r + e.w * 0.5) {
+          sfx.hitMeat(true);
+          damageEnemy(e, b.explosive ? 58 : 42, Math.sign(b.vx) || 1, false);
+          spawnSNKExplosion(b.x, b.y, b.explosive ? 2 : 1, 8, b.explosive ? 0.85 : 0.55);
+          if (b.explosive) spawnFirePool(e.x, GROUND_Y, 44);
+          G.bullets.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
+}
+
+export function updateCombatHazards(dt) {
+  updateShockwaves(dt);
+  updateFriendlyProjectiles(dt);
+  updateBombs(dt);
+  updateEnemyMortars(dt);
+  updateGasClouds(dt);
+  updateFirePools(dt);
+}
