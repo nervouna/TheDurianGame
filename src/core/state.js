@@ -47,6 +47,7 @@ export const G = {
   levelLength: 3300,
   currentBiome: 'georgetown',
   seed: null,
+  fxPreset: 'FULL',
 
   menuIndex: 0,
   selectedHeroIdx: 0,

@@ -233,13 +233,16 @@ function drawWorldEntities(ctx, art) {
   ctx.restore();
 }
 
-export function renderGame(
+export function renderScene(
   ctx,
   canvasWidth = ctx?.canvas?.width || W * 2,
   canvasHeight = ctx?.canvas?.height || H * 2
 ) {
   if (!ctx) return;
   const art = getArtCache();
+  if (typeof ctx.clearRect === 'function') {
+    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  }
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.scale(canvasWidth / W, canvasHeight / H);
@@ -255,6 +258,18 @@ export function renderGame(
   drawGround(ctx, G.camX, W, GROUND_Y, H, G.time, G.currentBiome);
 
   drawWorldEntities(ctx, art);
+  ctx.restore();
+}
+
+export function renderUI(
+  ctx,
+  canvasWidth = ctx?.canvas?.width || W * 2,
+  canvasHeight = ctx?.canvas?.height || H * 2
+) {
+  if (!ctx) return;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.scale(canvasWidth / W, canvasHeight / H);
 
   const gs = buildUIState();
   if (G.state === 'playing' || G.state === 'paused') {
@@ -265,4 +280,14 @@ export function renderGame(
   }
 
   ctx.restore();
+}
+
+export function renderGame(
+  ctx,
+  canvasWidth = ctx?.canvas?.width || W * 2,
+  canvasHeight = ctx?.canvas?.height || H * 2
+) {
+  if (!ctx) return;
+  renderScene(ctx, canvasWidth, canvasHeight);
+  renderUI(ctx, canvasWidth, canvasHeight);
 }
