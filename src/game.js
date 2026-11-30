@@ -12,6 +12,7 @@ import {
 } from './sim/menus.js';
 import { renderScene, renderUI } from './render/renderer.js';
 import { createRenderPipeline } from './render/webgl_pipeline.js';
+import { collectFrameLights, getBiomeAtmosphere } from './render/lights.js';
 
 const canvas = typeof document !== 'undefined' ? document.getElementById('gameCanvas') : null;
 const pipeline = createRenderPipeline(canvas);
@@ -40,10 +41,14 @@ const loopCallbacks = {
       }
       renderUI(pipeline.uiCtx, uiW, uiH);
     }
+    const lights = collectFrameLights(G);
+    const atmosphere = getBiomeAtmosphere(G.currentBiome, G.time);
     pipeline.present({
       time: G.time,
       camX: G.camX,
-      biome: G.currentBiome
+      biome: G.currentBiome,
+      lights,
+      atmosphere
     });
   }
 };

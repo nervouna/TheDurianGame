@@ -203,7 +203,8 @@ export function createInspectionBridge(loopCallbacks) {
       preset: normalizeFxPreset(G.fxPreset, 'FULL'),
       width: OFFSCREEN_WIDTH,
       height: OFFSCREEN_HEIGHT,
-      webglAvailable: false
+      webglAvailable: false,
+      lastLightCount: 0
     };
   }
 
