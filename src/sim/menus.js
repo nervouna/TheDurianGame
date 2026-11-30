@@ -21,6 +21,8 @@ import {
 import { sfx } from '../audio.js';
 import { spawnVehicleEntity } from './vehicles.js';
 import { spawnEnemy } from './enemies.js';
+import { buildStageCables } from './cables.js';
+import { createStreetProp } from './props.js';
 import {
   createHeroEntity,
   createFlailFor,
@@ -97,7 +99,8 @@ export function loadCampaignMission(idx) {
     G.vehicles.unshift(spawnVehicleEntity({ x: 135, y: GROUND_Y, type: G.pendingAirdrop }));
     G.pendingAirdrop = null;
   }
-  G.props = built.props.map((p) => ({ ...p, hitFlash: 0 }));
+  G.props = built.props.map((p) => createStreetProp(p));
+  G.cables = buildStageCables(G.currentBiome, G.levelLength);
   G.pows = built.pows.map((p) => ({ ...p }));
   G.waves = built.waves.map((w) => ({ ...w, spawned: false }));
 
@@ -124,7 +127,8 @@ export function loadEndlessWave(waveNum) {
   G.bossTitle = `ENDLESS OVERLORD · WAVE ${waveNum}`;
 
   G.platforms = arena.platforms;
-  G.props = arena.props.map((p) => ({ ...p, hitFlash: 0 }));
+  G.props = arena.props.map((p) => createStreetProp(p));
+  G.cables = buildStageCables(G.currentBiome, G.levelLength);
   if (G.pendingAirdrop) {
     G.vehicles.push(spawnVehicleEntity({ x: 210, y: GROUND_Y, type: G.pendingAirdrop }));
     G.pendingAirdrop = null;
@@ -155,7 +159,8 @@ export function loadBossRushStage(idx) {
   G.currentBiome = arena.biome;
   G.bossTitle = arena.meta.bossTitle;
   G.platforms = arena.platforms;
-  G.props = arena.props.map((p) => ({ ...p, hitFlash: 0 }));
+  G.props = arena.props.map((p) => createStreetProp(p));
+  G.cables = buildStageCables(G.currentBiome, G.levelLength);
   if (G.pendingAirdrop) {
     G.vehicles.push(spawnVehicleEntity({ x: 160, y: GROUND_Y, type: G.pendingAirdrop }));
     G.pendingAirdrop = null;
@@ -186,7 +191,8 @@ export function initTitlePreview() {
   G.camX = 0;
   G.menuIndex = 0;
   G.platforms = built.platforms;
-  G.props = built.props.map((p) => ({ ...p, hitFlash: 0 }));
+  G.props = built.props.map((p) => createStreetProp(p));
+  G.cables = buildStageCables(G.currentBiome, G.levelLength);
   G.hero = createHeroEntity('ah_keong', 120, 0);
   G.flail = createFlailFor(G.hero);
   G.coopHero = null;

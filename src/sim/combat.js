@@ -17,6 +17,7 @@ import { ejectFromVehicle } from './vehicles.js';
 import { isBossType } from './enemies.js';
 import { checkBossPhaseTransition, handleBossVictory } from './bosses.js';
 import { createVerletChain, resetVerletChain, stepVerletChain } from './verlet_chain.js';
+import { applyCableImpulse } from './cables.js';
 
 export function getBaseDamageBonus() {
   return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
@@ -33,6 +34,7 @@ export function triggerThermobaricCombo(gx, gy, baseRadius) {
   G.hitstop = Math.max(G.hitstop, 0.06);
   spawnSNKExplosion(gx, gy - 12, 6, 30, 1.35, 'thermobaric');
   spawnShockwave(gx, gy - 12, Math.max(150, r * 1.45), 0.48, '#f72585', 1.0);
+  applyCableImpulse(gx, gy - 16, Math.max(230, r * 1.9), 460);
   spawnParticles(gx, gy - 10, 32, ['#a3e635', '#f72585', '#ffbe0b', '#ffffff'], 60, 250, 240, 3);
   addPopup(gx, gy - 42, '毒火沼气大轰爆!! THERMOBARIC!!', '#f72585', 1.3);
   triggerAchievement('thermobaric');
@@ -175,6 +177,7 @@ export function triggerExplosion(x, y, radius = 68, damage = 65) {
   G.hitstop = Math.max(G.hitstop, 0.045);
   spawnSNKExplosion(x, y - 18, 4, 22, 1.2);
   spawnShockwave(x, y - 16, Math.max(96, radius * 1.45), heavy ? 0.46 : 0.36, '#ff9f1c', heavy ? 0.95 : 0.72);
+  applyCableImpulse(x, y - 16, Math.max(185, radius * 2.2), 260 + radius * 1.8);
   spawnDebris(x, y - 10, 'rivet', 5);
   spawnParticles(x, y - 12, 22, ['#ffbe0b', '#fb5607', '#ffffff', '#495057'], 45, 220, 280, 3);
   addPopup(x, y - 34, 'KABOOM!!', '#ff9f1c', 1.2);
@@ -432,6 +435,7 @@ export function eatDurianHeal(p) {
     addChromaPulse(0.75);
     addPopup(p.x, p.y - 58, '上火狂暴!! SUPER FEVER!!', '#ffbe0b', 1.25);
     spawnShockwave(p.x, p.y - 20, 115, 0.42, '#ff9f1c', 0.7);
+    applyCableImpulse(p.x, p.y - 24, 170, 210);
     G.shockwaves.push({ x: p.x, y: p.y, dir: 1, life: 0.45, maxLife: 0.45, color: '#ff9f1c' });
     G.shockwaves.push({ x: p.x, y: p.y, dir: -1, life: 0.45, maxLife: 0.45, color: '#ff9f1c' });
   }
@@ -495,6 +499,7 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
       sfx.deflect();
       addChromaPulse(0.45);
       spawnShockwave(b.x, b.y, 56, 0.24, '#ffd166', 0.45);
+      applyCableImpulse(b.x, b.y, 120, 110);
       G.score += 60;
       addCombo(1);
       G.save.totalDeflects = (G.save.totalDeflects || 0) + 1;
@@ -573,6 +578,7 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
         addChromaPulse(heavyMult > 1.2 ? 0.58 : 0.42);
         if (heavyMult > 1.2) {
           spawnShockwave(f.x, f.y, 74, 0.28, variety.pulpColor, 0.55);
+          applyCableImpulse(f.x, f.y, 145, 165);
         }
       }
 
@@ -809,6 +815,11 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
     effectiveLen = Math.max(chainLen, ext);
 
     pendingPostHit = () => {
+      if (prog >= 0.42 && !f.hitSet.has('heavy_cable_gust')) {
+        f.hitSet.add('heavy_cable_gust');
+        applyCableImpulse(f.x, f.y, 155, 175);
+      }
+
       if (f.chain.justBounced || f.y >= GROUND_Y - Math.max(10, f.radius) - 0.5) {
         if (!f.hitSet.has('heavy_slam')) {
           f.hitSet.add('heavy_slam');
@@ -817,6 +828,7 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
           addChromaPulse(0.55);
           spawnSNKExplosion(f.x, GROUND_Y - 12, 1, 6, 0.65);
           spawnShockwave(f.x, GROUND_Y - 12, 92, 0.34, variety.pulpColor, 0.65);
+          applyCableImpulse(f.x, GROUND_Y - 12, 195, 250);
           G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
           G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
           if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);

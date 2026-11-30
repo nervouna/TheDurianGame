@@ -11,8 +11,10 @@ import {
   drawDurianBall,
   drawPOWUncle,
   drawEnemy,
-  drawProp
+  drawProp,
+  drawRuin
 } from '../sprites.js';
+import { drawCables } from '../sim/cables.js';
 import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
 import { drawHUD, drawOverlay } from '../ui.js';
 import { sfx } from '../audio.js';
@@ -101,6 +103,12 @@ function drawWorldEntities(ctx, art) {
     pxRect(ctx, em.x - 3, em.y - 3, 6, 6, '#ff9e00');
   }
 
+  if (Array.isArray(G.ruins)) {
+    for (const ruin of G.ruins) {
+      drawRuin(ctx, ruin, G.time);
+    }
+  }
+
   for (const pr of G.props) {
     drawProp(ctx, pr, G.time);
   }
@@ -159,9 +167,11 @@ function drawWorldEntities(ctx, art) {
 
   for (const db of G.debrisList) {
     const dSpr = art.debris[db.kind] || art.debris.rivet;
+    const fade = db.life < 0.55 ? Math.max(0, db.life / 0.55) : 1;
     ctx.save();
+    ctx.globalAlpha = fade;
     ctx.translate(Math.round(db.x), Math.round(db.y));
-    const snapRot = Math.round(db.rot / (Math.PI / 4)) * (Math.PI / 4);
+    const snapRot = Math.round(db.rot / (Math.PI / 8)) * (Math.PI / 8);
     ctx.rotate(snapRot);
     ctx.drawImage(dSpr, -(dSpr.width >> 1), -(dSpr.height >> 1));
     ctx.restore();
@@ -256,6 +266,7 @@ export function renderScene(
   drawPenangBackground(ctx, G.camX, W, H, G.time, G.currentBiome);
   drawPlatforms(ctx, G.platforms, G.camX, G.currentBiome, G.time);
   drawGround(ctx, G.camX, W, GROUND_Y, H, G.time, G.currentBiome);
+  drawCables(ctx, G.camX, G.time);
 
   drawWorldEntities(ctx, art);
   ctx.restore();

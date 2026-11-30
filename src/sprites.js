@@ -234,7 +234,11 @@ function bakeVehicleSprites() {
   return { trishawHull, wokMechTorso };
 }
 
-function bakePropSprites() {
+export function bakeDebris() {
+  return bakeDebrisSprites();
+}
+
+export function bakePropSprites() {
   const hawker_cart = bakeSprite(62, 68, (cx) => {
     px(cx, 29, 12, 3, 32, '#6c757d');
     for (let ux = 4; ux < 56; ux += 8) {
@@ -348,6 +352,37 @@ function bakePropSprites() {
     px(cx, 8, 15, 8, 6, '#fef08a');
   });
 
+  const kopitiam_table = bakeSprite(48, 32, (cx) => {
+    // Flanking Penang red plastic stools
+    px(cx, 2, 18, 10, 3, '#e63946');
+    px(cx, 3, 18, 8, 1, '#ff758f');
+    px(cx, 3, 21, 2, 9, '#9b2226');
+    px(cx, 9, 21, 2, 9, '#9b2226');
+    px(cx, 36, 18, 10, 3, '#e63946');
+    px(cx, 37, 18, 8, 1, '#ff758f');
+    px(cx, 37, 21, 2, 9, '#9b2226');
+    px(cx, 43, 21, 2, 9, '#9b2226');
+
+    // Classic marble-top kopitiam round table + cast-iron pedestal
+    px(cx, 11, 11, 26, 4, '#f8f9fa');
+    px(cx, 12, 12, 24, 1, '#dee2e6');
+    dot(cx, 18, 12, '#adb5bd');
+    dot(cx, 29, 13, '#adb5bd');
+    px(cx, 12, 15, 24, 2, '#6c757d');
+    px(cx, 22, 17, 4, 12, '#343a40');
+    px(cx, 16, 28, 16, 3, '#212529');
+    px(cx, 18, 28, 12, 1, '#6c757d');
+
+    // Traditional kopi-O mug, green floral saucer & kaya toast / noodle bowl
+    px(cx, 14, 9, 8, 2, '#dee2e6');
+    px(cx, 15, 4, 6, 5, '#f8f9fa');
+    px(cx, 16, 6, 4, 2, '#2d6a4f');
+    px(cx, 15, 4, 6, 1, '#6f4518');
+    px(cx, 26, 7, 9, 4, '#f8f9fa');
+    px(cx, 27, 8, 7, 1, '#1d3557');
+    px(cx, 27, 6, 6, 1, '#ffd166');
+  });
+
   // Balik Pulau Interactive Durian Tree!
   const durian_tree = bakeSprite(56, 86, (cx) => {
     shadedCylinder(cx, 22, 28, 12, 56, ['#2b190e', '#432818', '#6f4518', '#8b5e34', '#a47148']);
@@ -366,7 +401,9 @@ function bakePropSprites() {
     gas_tank,
     crate,
     trishaw,
+    trishaw_decor: trishaw,
     kopitiam_set,
+    kopitiam_table,
     incense_urn,
     cryo_vat,
     durian_tree
@@ -628,7 +665,7 @@ export function getArtCache() {
     explosions: bakeExplosionFrames(),
     thermobaricExplosions: specialExp.thermobaric,
     cryoExplosions: specialExp.cryo,
-    debris: bakeDebrisSprites()
+    debris: bakeDebris()
   };
   return cache;
 }
@@ -2053,12 +2090,131 @@ export function drawEnemy(ctx, e, time) {
   ctx.restore();
 }
 
+function drawPropDamageOverlay(ctx, prop, width, height, time) {
+  const crackCol = prop.type === 'cryo_vat' ? '#083344' : '#140f1d';
+  const edgeCol =
+    prop.type === 'cryo_vat'
+      ? '#a5f3fc'
+      : prop.type === 'incense_urn'
+      ? '#fef08a'
+      : prop.type === 'durian_tree'
+      ? '#ddb892'
+      : '#adb5bd';
+
+  const cx = Math.round(-width * 0.16);
+  const cy = Math.round(-height * 0.62);
+  pxRect(ctx, cx, cy, 2, 5, crackCol);
+  pxRect(ctx, cx + 2, cy + 4, 3, 2, crackCol);
+  pxRect(ctx, cx + 4, cy + 6, 2, 6, crackCol);
+  pxRect(ctx, cx + 1, cy + 1, 1, 3, edgeCol);
+  pxRect(ctx, cx + 5, cy + 6, 1, 4, edgeCol);
+
+  const bx = Math.round(width * 0.12);
+  const by = Math.round(-height * 0.38);
+  pxRect(ctx, bx, by, 4, 2, crackCol);
+  pxRect(ctx, bx - 2, by + 2, 2, 4, crackCol);
+  pxRect(ctx, bx + 1, by + 1, 2, 1, edgeCol);
+
+  if (prop.type === 'hawker_cart' || prop.type === 'gas_tank' || prop.type === 'kopitiam_table' || prop.type === 'kopitiam_set') {
+    pxRect(ctx, Math.round(-width * 0.28), Math.round(-height * 0.45), 6, 3, 'rgba(20, 15, 29, 0.55)');
+  }
+
+  const puffY = Math.round((time * 20) % 10);
+  const puffCol =
+    prop.type === 'cryo_vat'
+      ? 'rgba(165, 243, 252, 0.68)'
+      : prop.type === 'incense_urn'
+      ? 'rgba(253, 224, 71, 0.62)'
+      : 'rgba(108, 117, 125, 0.58)';
+  pxRect(ctx, -2 + Math.round(Math.sin(time * 9 + prop.x) * 2), -height - 3 - puffY, 3, 3, puffCol);
+
+  if ((prop.type === 'gas_tank' || prop.type === 'cryo_vat') && Math.floor(time * 14) % 2 === 0) {
+    pxRect(ctx, -2, -height + 3, 4, 3, prop.type === 'cryo_vat' ? '#67e8f9' : '#ff4d6d');
+  }
+}
+
+export function drawRuin(ctx, ruin, time = 0) {
+  if (!ctx || !ruin) return;
+  const alpha = ruin.life !== undefined && ruin.life < 3.0 ? Math.max(0, ruin.life / 3.0) : 1;
+  if (alpha <= 0.01) return;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(Math.round(ruin.x), Math.round(ruin.y));
+
+  if (ruin.type === 'hawker_cart' || ruin.type === 'gas_tank') {
+    pxRect(ctx, -18, -3, 36, 4, 'rgba(20, 15, 29, 0.72)');
+    pxRect(ctx, -12, -4, 24, 2, '#343a40');
+    if (ruin.type === 'hawker_cart') {
+      pxRect(ctx, -15, -7, 10, 4, '#9b2226');
+      pxRect(ctx, 4, -8, 9, 6, '#212529');
+      pxRect(ctx, 6, -6, 5, 2, '#adb5bd');
+      if (Math.floor(time * 8) % 2 === 0) {
+        pxRect(ctx, -3, -5, 4, 2, '#ff9f1c');
+      }
+    } else {
+      pxRect(ctx, -8, -6, 6, 4, '#d62828');
+      pxRect(ctx, 3, -5, 5, 3, '#ffbe0b');
+    }
+  } else if (ruin.type === 'cryo_vat') {
+    pxRect(ctx, -16, -2, 32, 3, 'rgba(34, 211, 238, 0.55)');
+    pxRect(ctx, -10, -5, 20, 4, '#334155');
+    pxRect(ctx, -7, -6, 5, 3, '#a5f3fc');
+    pxRect(ctx, 4, -6, 4, 3, '#67e8f9');
+  } else if (ruin.type === 'incense_urn') {
+    pxRect(ctx, -14, -3, 28, 3, 'rgba(20, 15, 29, 0.58)');
+    pxRect(ctx, -10, -7, 20, 5, '#854d0e');
+    pxRect(ctx, -8, -8, 6, 3, '#eab308');
+    pxRect(ctx, 3, -6, 5, 2, '#fde047');
+  } else if (ruin.type === 'durian_tree') {
+    pxRect(ctx, -16, -3, 32, 3, 'rgba(20, 15, 29, 0.55)');
+    pxRect(ctx, -7, -11, 14, 10, '#432818');
+    pxRect(ctx, -5, -10, 4, 8, '#6f4518');
+    pxRect(ctx, 2, -13, 3, 4, '#8b5e34');
+    pxRect(ctx, -14, -5, 6, 3, '#2d6a4f');
+    pxRect(ctx, 9, -5, 6, 3, '#52b788');
+  } else if (ruin.type === 'trishaw' || ruin.type === 'trishaw_decor') {
+    pxRect(ctx, -20, -3, 40, 3, 'rgba(20, 15, 29, 0.62)');
+    pxRect(ctx, -16, -7, 14, 5, '#7209b7');
+    pxRect(ctx, -12, -9, 10, 3, '#e63946');
+    pxRect(ctx, 4, -6, 12, 4, '#495057');
+    pxRect(ctx, 7, -8, 6, 2, '#adb5bd');
+  } else if (ruin.type === 'kopitiam_table' || ruin.type === 'kopitiam_set') {
+    pxRect(ctx, -18, -3, 36, 3, 'rgba(56, 34, 15, 0.58)');
+    pxRect(ctx, -14, -6, 12, 4, '#dee2e6');
+    pxRect(ctx, -12, -5, 8, 2, '#adb5bd');
+    pxRect(ctx, 3, -6, 8, 3, '#e63946');
+    pxRect(ctx, -3, -4, 5, 2, '#212529');
+  } else {
+    pxRect(ctx, -14, -3, 28, 3, 'rgba(20, 15, 29, 0.52)');
+    pxRect(ctx, -11, -6, 10, 3, '#bc6c25');
+    pxRect(ctx, 1, -5, 11, 3, '#7f4f24');
+  }
+
+  ctx.restore();
+}
+
 export function drawProp(ctx, prop, time) {
+  const maxHp = Math.max(1, prop.maxHp || prop.hp || 1);
+  const damageState =
+    prop.damageState ||
+    (prop.hp <= 0 ? 'ruined' : prop.hp <= maxHp * 0.6 ? 'damaged' : 'pristine');
+
+  if (damageState === 'ruined') {
+    drawRuin(ctx, prop, time);
+    return;
+  }
+
   const propMap = {
     hawker_cart: 'prop_hawker_cart',
     trishaw: 'prop_trishaw_decor',
+    trishaw_decor: 'prop_trishaw_decor',
     durian_tree: 'prop_durian_tree'
   };
+  const restTilt = damageState === 'damaged' ? (prop.tiltDir || 1) * 0.065 : 0;
+  const damagedFlutter = damageState === 'damaged' ? Math.sin(time * 18 + prop.x) * 0.014 : 0;
+  const tilt = (prop.wobble || 0) + restTilt + damagedFlutter;
+
   const hdProp = propMap[prop.type] ? hdAssets.sprites[propMap[prop.type]] : null;
   if (hdProp && hdProp.normal) {
     ctx.save();
@@ -2067,7 +2223,11 @@ export function drawProp(ctx, prop, time) {
     const dw = spr.width * 0.5;
     const dh = spr.height * 0.5;
     pxRect(ctx, -dw * 0.42, -2, dw * 0.84, 4, 'rgba(0,0,0,0.45)');
+    if (tilt !== 0) ctx.rotate(tilt);
     ctx.drawImage(spr, -dw * 0.5, -dh + 2, dw, dh);
+    if (damageState === 'damaged') {
+      drawPropDamageOverlay(ctx, prop, dw, dh, time);
+    }
     ctx.restore();
     return;
   }
@@ -2076,13 +2236,18 @@ export function drawProp(ctx, prop, time) {
   ctx.save();
   ctx.translate(Math.round(prop.x), Math.round(prop.y));
 
-  if (prop.hitFlash > 0) {
-    ctx.filter = 'brightness(2.5)';
-  }
-
   const spr = art.props[prop.type] || art.props.crate;
   pxRect(ctx, -(spr.width >> 1) + 2, -2, spr.width - 4, 4, 'rgba(0,0,0,0.4)');
-  ctx.drawImage(spr, -(spr.width >> 1), -spr.height);
+  if (tilt !== 0) ctx.rotate(tilt);
+
+  if (prop.hitFlash > 0) {
+    ctx.save();
+    ctx.filter = 'brightness(2.5)';
+    ctx.drawImage(spr, -(spr.width >> 1), -spr.height);
+    ctx.restore();
+  } else {
+    ctx.drawImage(spr, -(spr.width >> 1), -spr.height);
+  }
 
   if (prop.type === 'hawker_cart') {
     const f1 = Math.round(Math.sin(time * 28) * 2);
@@ -2097,6 +2262,10 @@ export function drawProp(ctx, prop, time) {
   } else if (prop.type === 'incense_urn') {
     const drift = Math.round(Math.sin(time * 4) * 3);
     pxRect(ctx, -2 + drift, -42, 4, 6, 'rgba(253, 224, 71, 0.45)');
+  }
+
+  if (damageState === 'damaged') {
+    drawPropDamageOverlay(ctx, prop, spr.width, spr.height, time);
   }
 
   ctx.restore();
