@@ -109,6 +109,13 @@ const {
   syncScanlinesOverlay
 } = await import('../src/render/webgl_pipeline.js');
 const { ditherBand } = await import('../src/pixel_engine.js');
+const { GROUND_Y, DURIAN_VARIETIES } = await import('../src/world.js');
+const {
+  createVerletChain,
+  resetVerletChain,
+  stepVerletChain
+} = await import('../src/sim/verlet_chain.js');
+const { drawDurianFlail } = await import('../src/sprites.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -751,6 +758,241 @@ G.shockwaves.length = 0;
   }
 }
 
+// 13. Verlet Flail Physics, Tension Sparks, Smear Trails, Hitstop, Flips & 2P Co-op
+function assertValidVerletChain(chain, label) {
+  assert(chain && Array.isArray(chain.nodes) && chain.nodes.length >= 2, `${label}: invalid chain nodes`);
+  assert(
+    Number.isFinite(chain.tension) && chain.tension >= 0 && chain.tension <= 1,
+    `${label}: tension out of bounds (${chain.tension})`
+  );
+  assert(
+    Number.isFinite(chain.tipSpeed) && chain.tipSpeed >= 0,
+    `${label}: invalid tipSpeed (${chain.tipSpeed})`
+  );
+  assert(
+    Number.isFinite(chain.slamBounce) && chain.slamBounce >= 0,
+    `${label}: invalid slamBounce (${chain.slamBounce})`
+  );
+  for (let i = 0; i < chain.nodes.length; i++) {
+    const n = chain.nodes[i];
+    assert(
+      Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.prevX) && Number.isFinite(n.prevY),
+      `${label}: non-finite node at ${i}`
+    );
+    assert(n.y <= GROUND_Y - 10 + 1e-6, `${label}: floor clamp violated at node ${i}: y=${n.y}`);
+    if (i > 0) {
+      const prev = chain.nodes[i - 1];
+      const dist = Math.hypot(n.x - prev.x, n.y - prev.y);
+      assert(
+        Number.isFinite(dist) && dist <= chain.segmentLen * 1.4,
+        `${label}: link ${i - 1}->${i} stretch exceeded (${dist} > ${chain.segmentLen * 1.4})`
+      );
+    }
+  }
+  for (let i = 0; i < chain.trail.length; i++) {
+    const tr = chain.trail[i];
+    assert(
+      tr &&
+        Number.isFinite(tr.x) &&
+        Number.isFinite(tr.y) &&
+        Number.isFinite(tr.speed) &&
+        Number.isFinite(tr.angle),
+      `${label}: invalid trail sample at ${i}`
+    );
+  }
+}
+
+// 13a. Pure Verlet solver unit checks (NaN recovery, dt=0 hitstop, teleport, slam bounce)
+{
+  const chain = createVerletChain(120, 212, 7, 10);
+  assert(chain.nodes.length === 7, 'Expected default 7 Verlet nodes');
+  assertValidVerletChain(chain, 'verlet-init');
+
+  stepVerletChain(chain, { dt: 0, anchorX: 120, anchorY: 212, action: 'swing', facing: 1 });
+  assertValidVerletChain(chain, 'verlet-zero-dt');
+
+  chain.nodes[3].x = Number.NaN;
+  stepVerletChain(chain, { dt: 1 / 60, anchorX: 125, anchorY: 212, action: 'idle', facing: 1 });
+  assertValidVerletChain(chain, 'verlet-nan-recovery');
+
+  stepVerletChain(chain, { dt: 1 / 60, anchorX: 900, anchorY: 180, action: 'idle', facing: -1 });
+  assertValidVerletChain(chain, 'verlet-teleport');
+
+  resetVerletChain(chain, 120, 212, 1);
+  let bounced = false;
+  for (let i = 0; i < 16; i++) {
+    stepVerletChain(chain, {
+      dt: 1 / 60,
+      anchorX: 120,
+      anchorY: 212,
+      targetX: 125,
+      targetY: GROUND_Y + 45,
+      action: 'slam',
+      facing: 1,
+      totalLen: 64,
+      angle: Math.PI / 2
+    });
+    assertValidVerletChain(chain, `verlet-slam-${i}`);
+    if (chain.slamBounce > 0) bounced = true;
+  }
+  assert(bounced, 'Expected downward Verlet slam to set slamBounce > 0');
+}
+
+// 13b. Gameplay Idle, Swing, Sustained Spin, Tension Sparks, Trail Decay & Slam Bounce
+api.setSeed(2026);
+api.loadMission(0, 'ah_keong');
+api.stepFrames(20);
+assertValidVerletChain(G.flail.chain, 'gameplay-idle');
+assert(G.flail.chain.tension < 0.35, `Expected low idle tension, got ${G.flail.chain.tension}`);
+assert(G.flail.chain.trail.length === 0, `Expected empty trail when idle, got ${G.flail.chain.trail.length}`);
+{
+  const tip = G.flail.chain.nodes[G.flail.chain.nodes.length - 1];
+  assert(G.flail.x === tip.x && G.flail.y === tip.y, 'Expected flail tip synced with Verlet chain tip');
+}
+
+// Swing
+api.setInputState({ justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.clearInputState();
+let peakSwingTrail = 0;
+for (let i = 0; i < 12; i++) {
+  api.stepFrames(1);
+  assertValidVerletChain(G.flail.chain, `gameplay-swing-${i}`);
+  peakSwingTrail = Math.max(peakSwingTrail, G.flail.chain.trail.length);
+}
+assert(peakSwingTrail >= 2, `Expected swing to populate smear trail, got ${peakSwingTrail}`);
+
+// Sustained windmill spin + tension sparks + heavy release slam bounce
+api.setInputState({ keys: { KeyJ: true }, justPressed: { KeyJ: true } });
+api.stepFrames(1);
+api.setInputState({ keys: { KeyJ: true } });
+let peakSpinTension = 0;
+let peakSpinTrail = 0;
+let enteredSpin = false;
+let peakParticlesDuringSpin = 0;
+for (let i = 0; i < 45; i++) {
+  api.stepFrames(1);
+  assertValidVerletChain(G.flail.chain, `gameplay-spin-${i}`);
+  if (G.flail.state === 'spin') enteredSpin = true;
+  peakSpinTension = Math.max(peakSpinTension, G.flail.chain.tension);
+  peakSpinTrail = Math.max(peakSpinTrail, G.flail.chain.trail.length);
+  if (G.flail.chain.tension > 0.65) {
+    peakParticlesDuringSpin = Math.max(peakParticlesDuringSpin, G.particles.length);
+  }
+}
+assert(enteredSpin, 'Expected held attack to enter spin state');
+assert(peakSpinTension > 0.65, `Expected centrifugal tension > 0.65 during spin, got ${peakSpinTension}`);
+assert(peakSpinTrail >= 5, `Expected spin smear trail >= 5, got ${peakSpinTrail}`);
+assert(peakParticlesDuringSpin > 0, 'Expected centrifugal tension sparks when tension > 0.65');
+
+// Release while holding down for ground slam bounce
+api.setInputState({ keys: { KeyS: true } });
+let peakSlamBounce = 0;
+for (let i = 0; i < 20; i++) {
+  api.stepFrames(1);
+  assertValidVerletChain(G.flail.chain, `gameplay-slam-${i}`);
+  peakSlamBounce = Math.max(peakSlamBounce, G.flail.chain.slamBounce);
+}
+api.clearInputState();
+assert(peakSlamBounce > 0, 'Expected heavy release slam to trigger floor slamBounce');
+
+// Smooth trail decay on idle
+api.stepFrames(22);
+assertValidVerletChain(G.flail.chain, 'gameplay-trail-decay');
+assert(G.flail.chain.trail.length === 0, `Expected trail to decay to 0 when idle, got ${G.flail.chain.trail.length}`);
+
+// 13c. Rapid Left/Right Direction Flips + Hitstop Frames
+api.setSeed(777);
+api.loadMission(0, 'anand');
+for (let f = 0; f < 44; f++) {
+  const goLeft = Math.floor(f / 2) % 2 === 0;
+  api.setInputState({
+    keys: {
+      [goLeft ? 'KeyA' : 'KeyD']: true,
+      KeyJ: f >= 2 && f < 34
+    },
+    justPressed: {
+      KeyJ: f === 2
+    }
+  });
+  api.stepFrames(1);
+  assertValidVerletChain(G.flail.chain, `rapid-flip-${f}`);
+}
+api.clearInputState();
+
+G.hitstop = 0.08;
+api.setInputState({ keys: { KeyD: true, KeyJ: true }, justPressed: { KeyJ: true } });
+for (let f = 0; f < 16; f++) {
+  api.stepFrames(1);
+  if (f === 0) api.setInputState({ keys: { KeyD: true, KeyJ: true } });
+  assertValidVerletChain(G.flail.chain, `hitstop-resume-${f}`);
+}
+api.clearInputState();
+
+// 13d. Vehicle Mount & Eject Resets Flail Chain Cleanly
+api.jumpToVehicleCombat(0, 'ah_keong');
+tapKey('KeyF');
+assertValidVerletChain(G.flail.chain, 'vehicle-eject');
+assert(G.flail.state === 'idle' && G.flail.chain.trail.length === 0, 'Expected vehicle eject to reset flail cleanly');
+api.stepFrames(32);
+
+// 13e. 2P Co-op Independent Verlet Chains
+api.setSeed(9001);
+api.openTitlePreview();
+tapKey('KeyJ', 1);
+tapKey('KeyC', 1);
+assert(G.coopEnabled === true, 'Failed to toggle 2P co-op on hero select');
+tapKey('KeyJ', 1);
+tapKey('KeyJ', 2);
+assert(G.state === 'playing' && G.hero && G.coopHero && G.flail && G.coopFlail, 'Failed to start 2P co-op mission');
+assert(G.flail.chain !== G.coopFlail.chain, '2P co-op must allocate distinct Verlet chain instances');
+
+for (let f = 0; f < 36; f++) {
+  api.setInputState({
+    keys: {
+      KeyD: true,
+      KeyJ: f >= 1 && f < 28,
+      ArrowLeft: true,
+      Numpad1: f >= 3 && f < 30
+    },
+    justPressed: {
+      KeyJ: f === 1,
+      Numpad1: f === 3
+    }
+  });
+  api.stepFrames(1);
+  assertValidVerletChain(G.flail.chain, `coop-p1-${f}`);
+  assertValidVerletChain(G.coopFlail.chain, `coop-p2-${f}`);
+}
+api.clearInputState();
+assert(G.flail.chain.trail.length > 0 && G.coopFlail.chain.trail.length > 0, 'Expected both P1 and P2 Verlet trails active');
+G.coopEnabled = false;
+
+// 13f. Backwards compatibility of drawDurianFlail without flail.chain
+{
+  const mockCtx = makeMockCanvas(512, 288).getContext('2d');
+  drawDurianFlail(
+    mockCtx,
+    180,
+    236,
+    {
+      x: 224,
+      y: 208,
+      handOffsetX: 8,
+      state: 'swing',
+      speed: 340,
+      radius: 10,
+      angle: -0.2,
+      trail: [{ x: 204, y: 196 }, { x: 214, y: 202 }]
+    },
+    DURIAN_VARIETIES.musang,
+    true,
+    1.25,
+    'mei_ling'
+  );
+  drawDurianFlail(mockCtx, 180, 236, G.flail, DURIAN_VARIETIES.blackthorn, false, 1.5, 'anand');
+}
+
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves & chromaPulse verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse & Verlet chain physics verified.`
 );

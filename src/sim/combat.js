@@ -16,6 +16,7 @@ import {
 import { ejectFromVehicle } from './vehicles.js';
 import { isBossType } from './enemies.js';
 import { checkBossPhaseTransition, handleBossVictory } from './bosses.js';
+import { createVerletChain, resetVerletChain, stepVerletChain } from './verlet_chain.js';
 
 export function getBaseDamageBonus() {
   return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
@@ -606,6 +607,55 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
   }
 }
 
+export function resetHeroFlail(p, f) {
+  if (!f) return;
+  const facing = p && p.facing ? (p.facing >= 0 ? 1 : -1) : 1;
+  const handOffset = facing * 8;
+  const anchorX = (p ? p.x : 0) + handOffset;
+  const anchorY = (p ? p.y : GROUND_Y) - 24;
+  if (!f.chain) {
+    f.chain = createVerletChain(anchorX, anchorY, 7, 10);
+  }
+  resetVerletChain(f.chain, anchorX, anchorY, facing);
+  const tip = f.chain.nodes[f.chain.nodes.length - 1];
+  f.x = tip.x;
+  f.y = tip.y;
+  f.vx = 0;
+  f.vy = 0;
+  f.state = 'idle';
+  f.timer = 0;
+  f.spinTime = 0;
+  f.spinSoundTick = 0;
+  f.speed = 0;
+  f.handOffsetX = handOffset;
+  if (f.hitSet) f.hitSet.clear();
+  f.trail = f.chain.trail;
+}
+
+function spawnFlailTensionSparks(p, f, variety) {
+  const chain = f.chain;
+  if (!chain || chain.tension <= 0.65) return;
+  if (f.state !== 'spin' && f.state !== 'swing' && f.state !== 'heavy_release') return;
+
+  const overRatio = (chain.tension - 0.65) / 0.35;
+  if (rng() >= 0.32 + overRatio * 0.65) return;
+
+  const nodes = chain.nodes;
+  const idx = 1 + Math.floor(rng() * (nodes.length - 1));
+  const node = nodes[idx];
+  const colors = p.overheatTimer > 0
+    ? ['#ffbe0b', '#ff9f1c', '#ffffff', variety.spikeColor]
+    : [variety.spikeColor, '#ffd166', '#ffffff', variety.pulpColor];
+  spawnParticles(node.x, node.y, 1, colors, 28, 105, 110, 2);
+}
+
+function spawnFlailBounceEffects(f, variety) {
+  if (!f.chain || !f.chain.justBounced) return;
+  const count = f.state === 'heavy_release' ? 8 : f.state === 'swing' ? 5 : 2;
+  const colors = ['#e9c46a', '#ffd166', variety.spikeColor, '#ffffff'];
+  spawnParticles(f.x, GROUND_Y - 2, count, colors, 30, 140, 290, 2);
+}
+
 export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
   const variety = DURIAN_VARIETIES[p.durianType] || DURIAN_VARIETIES.kampung;
   const hDef = HEROES.find((h) => h.id === p.heroId) || HEROES[0];
@@ -623,28 +673,41 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
   const anchorX = p.x + f.handOffsetX;
   const anchorY = p.y - 24;
 
-  if (f.state === 'idle') {
-    const restX = p.x - p.facing * 18;
-    const restY = p.y - 13;
-    f.vx += (restX - f.x) * 26 * dt;
-    f.vy += (restY - f.y) * 26 * dt;
-    f.vx *= Math.pow(0.06, dt);
-    f.vy *= Math.pow(0.06, dt);
-    f.x += f.vx * dt;
-    f.y += f.vy * dt;
-    if (f.y > GROUND_Y - f.radius) f.y = GROUND_Y - f.radius;
+  if (!f.chain) {
+    f.chain = createVerletChain(anchorX, anchorY, 7, chainLen / 6);
+  }
 
+  let action = 'idle';
+  let targetX = p.x - p.facing * 12;
+  let targetY = Math.min(GROUND_Y - 10, p.y - 16);
+  let targetAngle = p.facing >= 0 ? Math.PI - 0.35 : 0.35;
+  let effectiveLen = chainLen;
+  let angularVel = 0;
+  let pendingPostHit = null;
+
+  if (f.state === 'idle') {
     if (attackJust) {
       f.aimAngle = getAimAngleFor(p);
       if (Math.cos(f.aimAngle) > 0.15) p.facing = 1;
       else if (Math.cos(f.aimAngle) < -0.15) p.facing = -1;
 
+      f.handOffsetX = p.facing * 8;
       p.swingCount++;
       f.state = 'swing';
       f.timer = 0;
       f.hitSet.clear();
       sfx.swing(variety.id === 'musang' || p.overheatTimer > 0);
       consumeVarietyAmmo(p, 1);
+
+      const windAngle = f.aimAngle - 1.25 * p.facing;
+      const windReach = chainLen * 0.52;
+      const windAnchorX = p.x + f.handOffsetX;
+      action = 'swing';
+      targetAngle = windAngle;
+      targetX = windAnchorX + Math.cos(windAngle) * windReach;
+      targetY = anchorY + Math.sin(windAngle) * windReach;
+      effectiveLen = Math.max(chainLen, windReach);
+      angularVel = (2.15 * p.facing) / 0.2;
     }
   } else if (f.state === 'swing') {
     const dur = 0.2;
@@ -652,38 +715,45 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
     const prog = Math.min(1, f.timer / dur);
     const arcOffset = (-1.25 + prog * 2.15) * p.facing;
     const curAngle = f.aimAngle + arcOffset;
-    const reach = chainLen * (0.45 + Math.sin(prog * Math.PI) * 0.72);
+    const reach = chainLen * (0.52 + Math.sin(prog * Math.PI) * 0.65);
 
-    f.x = anchorX + Math.cos(curAngle) * reach;
-    f.y = anchorY + Math.sin(curAngle) * reach;
+    action = 'swing';
+    targetAngle = curAngle;
+    targetX = anchorX + Math.cos(curAngle) * reach;
+    targetY = anchorY + Math.sin(curAngle) * reach;
+    effectiveLen = Math.max(chainLen, reach);
+    angularVel = (2.15 * p.facing) / dur;
 
-    if (f.y >= GROUND_Y - f.radius) {
-      f.y = GROUND_Y - f.radius;
-      if (!f.hitSet.has('ground_slam')) {
-        f.hitSet.add('ground_slam');
-        addShake(4, 0.14);
-        spawnParticles(f.x, GROUND_Y, 10, ['#e9c46a', '#adb5bd', variety.spikeColor], 30, 120, 320, 2);
-        if (variety.shockwave || p.overheatTimer > 0) {
-          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: p.facing, life: 0.44, maxLife: 0.44, color: '#ffd166' });
+    pendingPostHit = () => {
+      if (f.chain.justBounced || f.y >= GROUND_Y - Math.max(10, f.radius) - 0.5) {
+        if (!f.hitSet.has('ground_slam')) {
+          f.hitSet.add('ground_slam');
+          addShake(4, 0.14);
+          spawnParticles(f.x, GROUND_Y, 10, ['#e9c46a', '#adb5bd', variety.spikeColor], 30, 120, 320, 2);
+          if (variety.shockwave || p.overheatTimer > 0) {
+            G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: p.facing, life: 0.44, maxLife: 0.44, color: '#ffd166' });
+          }
+          if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 12, 44, 4.2);
+          if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
         }
-        if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 12, 44, 4.2);
-        if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
       }
-    }
 
-    checkFlailHits(p, f, variety, 1.0);
-
-    if (f.timer >= dur) {
-      if (attackHeld) {
-        f.state = 'spin';
-        f.spinTime = 0;
-        f.spinSoundTick = 0;
-        f.angle = curAngle;
-        f.hitSet.clear();
-      } else {
-        f.state = 'idle';
+      if (f.timer > 0.025) {
+        checkFlailHits(p, f, variety, 1.0);
       }
-    }
+
+      if (f.timer >= dur) {
+        if (attackHeld) {
+          f.state = 'spin';
+          f.spinTime = 0;
+          f.spinSoundTick = 0;
+          f.angle = curAngle;
+          f.hitSet.clear();
+        } else {
+          f.state = 'idle';
+        }
+      }
+    };
   } else if (f.state === 'spin') {
     const tickRateMult = hasPerk('kopi_rush') ? 0.78 : 1.0;
     f.spinTime += dt;
@@ -691,63 +761,105 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
     const spinSpeed = 16 + Math.min(9, f.spinTime * 6.5);
     f.angle += spinSpeed * p.facing * dt;
 
-    const spinRadius = chainLen * 0.78;
-    f.x = anchorX + Math.cos(f.angle) * spinRadius;
-    f.y = Math.min(GROUND_Y - f.radius, anchorY + Math.sin(f.angle) * spinRadius);
+    const spinRadius = chainLen * 0.88;
+    action = 'spin';
+    targetAngle = f.angle;
+    targetX = anchorX + Math.cos(f.angle) * spinRadius;
+    targetY = anchorY + Math.sin(f.angle) * spinRadius;
+    effectiveLen = chainLen;
+    angularVel = spinSpeed * p.facing;
 
-    if (f.spinSoundTick >= 0.11 * tickRateMult) {
-      f.spinSoundTick = 0;
-      sfx.spinTick();
-      f.hitSet.clear();
-    }
+    pendingPostHit = () => {
+      if (f.spinSoundTick >= 0.11 * tickRateMult) {
+        f.spinSoundTick = 0;
+        sfx.spinTick();
+        f.hitSet.clear();
+      }
 
-    checkFlailHits(p, f, variety, 0.58);
+      checkFlailHits(p, f, variety, 0.58);
 
-    if (!attackHeld) {
-      f.state = 'heavy_release';
-      f.timer = 0;
-      f.aimAngle = getAimAngleFor(p);
-      if (Math.cos(f.aimAngle) > 0.15) p.facing = 1;
-      else if (Math.cos(f.aimAngle) < -0.15) p.facing = -1;
-      f.hitSet.clear();
-      sfx.swing(true);
-      consumeVarietyAmmo(p, 1);
-    }
+      if (!attackHeld) {
+        f.state = 'heavy_release';
+        f.timer = 0;
+        f.aimAngle = getAimAngleFor(p);
+        if (Math.cos(f.aimAngle) > 0.15) p.facing = 1;
+        else if (Math.cos(f.aimAngle) < -0.15) p.facing = -1;
+        f.hitSet.clear();
+        sfx.swing(true);
+        consumeVarietyAmmo(p, 1);
+      }
+    };
   } else if (f.state === 'heavy_release') {
     const dur = 0.26;
     f.timer += dt;
     const prog = Math.min(1, f.timer / dur);
-    const ext = Math.sin(prog * Math.PI) * (chainLen * 1.38);
+    const ext = Math.sin(prog * Math.PI) * (chainLen * 1.28);
 
-    f.x = anchorX + Math.cos(f.aimAngle) * ext;
-    f.y = anchorY + Math.sin(f.aimAngle) * ext;
+    action = 'slam';
+    targetAngle = f.aimAngle;
+    targetX = anchorX + Math.cos(f.aimAngle) * ext;
+    targetY = anchorY + Math.sin(f.aimAngle) * ext;
+    effectiveLen = Math.max(chainLen, ext);
 
-    if (f.y >= GROUND_Y - f.radius) {
-      f.y = GROUND_Y - f.radius;
-      if (!f.hitSet.has('heavy_slam')) {
-        f.hitSet.add('heavy_slam');
-        sfx.explosion(false);
-        addShake(6.5, 0.22);
-        addChromaPulse(0.55);
-        spawnSNKExplosion(f.x, GROUND_Y - 12, 1, 6, 0.65);
-        spawnShockwave(f.x, GROUND_Y - 12, 92, 0.34, variety.pulpColor, 0.65);
-        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
-        G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
-        if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);
-        if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+    pendingPostHit = () => {
+      if (f.chain.justBounced || f.y >= GROUND_Y - Math.max(10, f.radius) - 0.5) {
+        if (!f.hitSet.has('heavy_slam')) {
+          f.hitSet.add('heavy_slam');
+          sfx.explosion(false);
+          addShake(6.5, 0.22);
+          addChromaPulse(0.55);
+          spawnSNKExplosion(f.x, GROUND_Y - 12, 1, 6, 0.65);
+          spawnShockwave(f.x, GROUND_Y - 12, 92, 0.34, variety.pulpColor, 0.65);
+          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: 1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
+          G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
+          if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);
+          if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+        }
       }
-    }
 
-    checkFlailHits(p, f, variety, 1.78);
+      checkFlailHits(p, f, variety, 1.78);
 
-    if (f.timer >= dur) {
-      f.state = 'idle';
-    }
+      if (f.timer >= dur) {
+        f.state = 'idle';
+      }
+    };
   }
 
-  f.speed = Math.hypot(f.x - prevX, f.y - prevY) / Math.max(0.001, dt);
-  f.trail.push({ x: f.x, y: f.y });
-  if (f.trail.length > 5) f.trail.shift();
+  const stepAnchorX = p.x + f.handOffsetX;
+  const stepAnchorY = p.y - 24;
+  stepVerletChain(f.chain, {
+    dt,
+    anchorX: stepAnchorX,
+    anchorY: stepAnchorY,
+    targetX,
+    targetY,
+    action,
+    facing: p.facing,
+    totalLen: effectiveLen,
+    angle: targetAngle,
+    angularVel,
+    overheat: p.overheatTimer > 0,
+    floorY: GROUND_Y - 10,
+    time: G.time
+  });
+
+  const tip = f.chain.nodes[f.chain.nodes.length - 1];
+  f.x = tip.x;
+  f.y = tip.y;
+  f.speed = f.chain.tipSpeed;
+  f.trail = f.chain.trail;
+  f.vx = (f.x - prevX) / Math.max(0.001, dt);
+  f.vy = (f.y - prevY) / Math.max(0.001, dt);
+  if (f.state !== 'spin') {
+    f.angle = Math.atan2(f.y - stepAnchorY, f.x - stepAnchorX);
+  }
+
+  if (pendingPostHit) {
+    pendingPostHit();
+  }
+
+  spawnFlailBounceEffects(f, variety);
+  spawnFlailTensionSparks(p, f, variety);
 }
 
 export function updateShockwaves(dt) {

@@ -980,14 +980,255 @@ export function drawVehicle(ctx, v, time, rider = null) {
   ctx.restore();
 }
 
-export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, time, heroId = 'ah_keong') {
-  const art = getArtCache();
-  const handX = heroX + flail.handOffsetX;
-  const handY = heroY - 24;
-  const dx = flail.x - handX;
-  const dy = flail.y - handY;
+function evalQuadSpline(nodes, u) {
+  const n = nodes.length;
+  const clampedU = Math.min(1, Math.max(0, u));
+  if (n === 2) {
+    const dx = nodes[1].x - nodes[0].x;
+    const dy = nodes[1].y - nodes[0].y;
+    return {
+      x: nodes[0].x + dx * clampedU,
+      y: nodes[0].y + dy * clampedU,
+      tx: dx,
+      ty: dy
+    };
+  }
 
-  if (flail.speed > 170 && flail.trail.length > 1) {
+  const segCount = n - 1;
+  const scaled = clampedU * segCount;
+  const idx = Math.min(segCount - 1, Math.floor(scaled));
+  const t = scaled - idx;
+
+  if (idx === segCount - 1) {
+    const start = {
+      x: (nodes[n - 2].x + nodes[n - 1].x) * 0.5,
+      y: (nodes[n - 2].y + nodes[n - 1].y) * 0.5
+    };
+    const dx = nodes[n - 1].x - start.x;
+    const dy = nodes[n - 1].y - start.y;
+    return {
+      x: start.x + dx * t,
+      y: start.y + dy * t,
+      tx: dx,
+      ty: dy
+    };
+  }
+
+  const nodeIdx = idx + 1;
+  const p0 = idx === 0
+    ? nodes[0]
+    : {
+        x: (nodes[nodeIdx - 1].x + nodes[nodeIdx].x) * 0.5,
+        y: (nodes[nodeIdx - 1].y + nodes[nodeIdx].y) * 0.5
+      };
+  const p1 = nodes[nodeIdx];
+  const p2 = {
+    x: (nodes[nodeIdx].x + nodes[nodeIdx + 1].x) * 0.5,
+    y: (nodes[nodeIdx].y + nodes[nodeIdx + 1].y) * 0.5
+  };
+
+  const inv = 1 - t;
+  return {
+    x: inv * inv * p0.x + 2 * inv * t * p1.x + t * t * p2.x,
+    y: inv * inv * p0.y + 2 * inv * t * p1.y + t * t * p2.y,
+    tx: 2 * inv * (p1.x - p0.x) + 2 * t * (p2.x - p1.x),
+    ty: 2 * inv * (p1.y - p0.y) + 2 * t * (p2.y - p1.y)
+  };
+}
+
+function strokeSplinePath(ctx, nodes) {
+  const n = nodes.length;
+  ctx.beginPath();
+  ctx.moveTo(nodes[0].x, nodes[0].y);
+  if (n === 2) {
+    ctx.lineTo(nodes[1].x, nodes[1].y);
+    ctx.stroke();
+    return;
+  }
+  for (let i = 1; i < n - 1; i++) {
+    const mx = (nodes[i].x + nodes[i + 1].x) * 0.5;
+    const my = (nodes[i].y + nodes[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, mx, my);
+  }
+  ctx.lineTo(nodes[n - 1].x, nodes[n - 1].y);
+  ctx.stroke();
+}
+
+function fillRibbonSlice(ctx, pts, startIdx, widthScale, fillStyle, tipExtend) {
+  const endIdx = pts.length - 1;
+  if (endIdx - startIdx < 1) return;
+
+  const leftPts = [];
+  const rightPts = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    const prev = pts[Math.max(startIdx, i - 1)];
+    const next = pts[Math.min(endIdx, i + 1)];
+    let tx = next.x - prev.x;
+    let ty = next.y - prev.y;
+    const len = Math.hypot(tx, ty);
+    if (len < 1e-4) {
+      tx = 1;
+      ty = 0;
+    } else {
+      tx /= len;
+      ty /= len;
+    }
+    const nx = -ty;
+    const ny = tx;
+    const t = (i - startIdx) / Math.max(1, endIdx - startIdx);
+    const w = pts[i].halfW * widthScale * Math.pow(t, 0.85);
+    leftPts.push({ x: pts[i].x + nx * w, y: pts[i].y + ny * w });
+    rightPts.push({ x: pts[i].x - nx * w, y: pts[i].y - ny * w });
+  }
+
+  const tipPrev = pts[endIdx - 1];
+  const tipCur = pts[endIdx];
+  const tipDx = tipCur.x - tipPrev.x;
+  const tipDy = tipCur.y - tipPrev.y;
+  const tipLen = Math.hypot(tipDx, tipDy);
+  const noseX = tipLen > 1e-4 ? tipCur.x + (tipDx / tipLen) * tipExtend : tipCur.x;
+  const noseY = tipLen > 1e-4 ? tipCur.y + (tipDy / tipLen) * tipExtend : tipCur.y;
+
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  ctx.moveTo(leftPts[0].x, leftPts[0].y);
+  for (let i = 1; i < leftPts.length - 1; i++) {
+    const mx = (leftPts[i].x + leftPts[i + 1].x) * 0.5;
+    const my = (leftPts[i].y + leftPts[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(leftPts[i].x, leftPts[i].y, mx, my);
+  }
+  const lastL = leftPts[leftPts.length - 1];
+  const lastR = rightPts[rightPts.length - 1];
+  ctx.lineTo(lastL.x, lastL.y);
+  ctx.quadraticCurveTo(noseX, noseY, lastR.x, lastR.y);
+  for (let i = rightPts.length - 2; i >= 1; i--) {
+    const mx = (rightPts[i].x + rightPts[i - 1].x) * 0.5;
+    const my = (rightPts[i].y + rightPts[i - 1].y) * 0.5;
+    ctx.quadraticCurveTo(rightPts[i].x, rightPts[i].y, mx, my);
+  }
+  ctx.lineTo(rightPts[0].x, rightPts[0].y);
+  ctx.lineTo(leftPts[0].x, leftPts[0].y);
+  ctx.fill();
+}
+
+function drawFlailSmearRibbon(ctx, flail, variety, isOverheat, trail, tension, tipSpeed) {
+  if (!Array.isArray(trail) || trail.length < 2) return;
+  if (tipSpeed <= 150 && tension <= 0.48) return;
+
+  const speedFactor = 0.62 + 0.38 * Math.min(1, tipSpeed / 560);
+  const baseRadius = (flail.radius || 9) * (isOverheat ? 1.32 : 0.96) * speedFactor;
+  const pts = [];
+  for (let i = 0; i < trail.length; i++) {
+    const tr = trail[i];
+    if (!tr || !Number.isFinite(tr.x) || !Number.isFinite(tr.y)) continue;
+    pts.push({ x: tr.x, y: tr.y, halfW: baseRadius });
+  }
+  if (Number.isFinite(flail.x) && Number.isFinite(flail.y)) {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(flail.x - last.x, flail.y - last.y) > 0.5) {
+      pts.push({ x: flail.x, y: flail.y, halfW: baseRadius });
+    }
+  }
+  if (pts.length < 3) return;
+
+  const outerAlpha = Math.min(0.42, 0.22 + (tipSpeed / 950) * 0.18 + (isOverheat ? 0.08 : 0));
+  fillRibbonSlice(
+    ctx,
+    pts,
+    0,
+    1.0,
+    variety.trailColor.replace('ALPHA', outerAlpha.toFixed(2)),
+    baseRadius * 0.45
+  );
+
+  const midStart = Math.max(0, Math.floor(pts.length * 0.32));
+  const midAlpha = Math.min(0.55, outerAlpha * 1.25);
+  fillRibbonSlice(
+    ctx,
+    pts,
+    midStart,
+    0.72,
+    variety.trailColor.replace('ALPHA', midAlpha.toFixed(2)),
+    baseRadius * 0.35
+  );
+
+  if (tipSpeed > 310 || tension > 0.62 || isOverheat) {
+    const coreStart = Math.max(0, Math.floor(pts.length * 0.48));
+    const coreAlpha = Math.min(0.88, 0.44 + tension * 0.36 + (isOverheat ? 0.14 : 0));
+    fillRibbonSlice(
+      ctx,
+      pts,
+      coreStart,
+      0.34,
+      `rgba(255, 252, 232, ${coreAlpha.toFixed(2)})`,
+      baseRadius * 0.25
+    );
+  }
+}
+
+function drawVerletChainLinks(ctx, art, nodes, tension, isOverheat, variety) {
+  const heat = Math.max(
+    isOverheat ? 0.85 : 0,
+    tension > 0.55 ? Math.min(1, (tension - 0.55) / 0.45) : 0
+  );
+
+  ctx.strokeStyle = 'rgba(20, 15, 29, 0.72)';
+  ctx.lineWidth = 3;
+  strokeSplinePath(ctx, nodes);
+
+  if (heat > 0.05) {
+    const glowAlpha = Math.min(0.85, 0.32 + heat * 0.5);
+    ctx.strokeStyle = isOverheat
+      ? `rgba(255, 190, 11, ${glowAlpha.toFixed(2)})`
+      : variety.trailColor.replace('ALPHA', glowAlpha.toFixed(2));
+    ctx.lineWidth = 3.2 + heat * 1.4;
+    strokeSplinePath(ctx, nodes);
+
+    ctx.strokeStyle = `rgba(255, 250, 224, ${(0.28 + heat * 0.55).toFixed(2)})`;
+    ctx.lineWidth = 1.2;
+    strokeSplinePath(ctx, nodes);
+  }
+
+  const linkCount = Math.max(nodes.length + 1, 8);
+  for (let i = 1; i < linkCount; i++) {
+    const u = i / linkCount;
+    const sample = evalQuadSpline(nodes, u);
+    const linkSpr = art.chains[i & 1];
+    const angle = Math.hypot(sample.tx, sample.ty) > 1e-4
+      ? Math.atan2(sample.ty, sample.tx)
+      : 0;
+
+    ctx.save();
+    ctx.translate(Math.round(sample.x), Math.round(sample.y));
+    ctx.rotate(angle);
+    ctx.drawImage(linkSpr, -(linkSpr.width >> 1), -(linkSpr.height >> 1));
+    if (heat > 0.18) {
+      pxRect(ctx, -2, -1, 4, 2, `rgba(255, 236, 158, ${(heat * 0.75).toFixed(2)})`);
+    }
+    ctx.restore();
+  }
+}
+
+export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, time, heroId = 'ah_keong') {
+  if (!flail) return;
+  const art = getArtCache();
+  const handOffsetX = flail.handOffsetX ?? 8;
+  const handX = heroX + handOffsetX;
+  const handY = heroY - 24;
+  const chain = flail.chain;
+  const hasVerlet = Boolean(chain && Array.isArray(chain.nodes) && chain.nodes.length >= 2);
+
+  if (hasVerlet) {
+    drawFlailSmearRibbon(
+      ctx,
+      flail,
+      variety,
+      isOverheat,
+      chain.trail,
+      chain.tension || 0,
+      chain.tipSpeed ?? flail.speed ?? 0
+    );
+  } else if (flail.speed > 170 && Array.isArray(flail.trail) && flail.trail.length > 1) {
     for (let i = 0; i < flail.trail.length; i++) {
       const tr = flail.trail[i];
       const alpha = ((i + 1) / flail.trail.length) * 0.34;
@@ -1007,17 +1248,30 @@ export function drawDurianFlail(ctx, heroX, heroY, flail, variety, isOverheat, t
     ctx.stroke();
   }
 
-  const links = 8;
-  for (let i = 1; i < links; i++) {
-    const t = i / links;
-    const sag = flail.state === 'idle' ? Math.sin(t * Math.PI) * 6 : 0;
-    const lx = Math.round(handX + dx * t);
-    const ly = Math.round(handY + dy * t + sag);
-    const linkSpr = art.chains[i & 1];
-    ctx.drawImage(linkSpr, lx - (linkSpr.width >> 1), ly - (linkSpr.height >> 1));
+  if (hasVerlet) {
+    drawVerletChainLinks(ctx, art, chain.nodes, chain.tension || 0, isOverheat, variety);
+    if (isOverheat || (chain.tension || 0) > 0.72) {
+      const auraAlpha = isOverheat ? 0.34 : ((chain.tension - 0.72) / 0.28) * 0.28;
+      ctx.fillStyle = `rgba(255, 240, 170, ${auraAlpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(Math.round(flail.x), Math.round(flail.y), (flail.radius || 9) * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    const dx = flail.x - handX;
+    const dy = flail.y - handY;
+    const links = 8;
+    for (let i = 1; i < links; i++) {
+      const t = i / links;
+      const sag = flail.state === 'idle' ? Math.sin(t * Math.PI) * 6 : 0;
+      const lx = Math.round(handX + dx * t);
+      const ly = Math.round(handY + dy * t + sag);
+      const linkSpr = art.chains[i & 1];
+      ctx.drawImage(linkSpr, lx - (linkSpr.width >> 1), ly - (linkSpr.height >> 1));
+    }
   }
 
-  drawDurianBall(ctx, flail.x, flail.y, variety, flail.angle + time * 6, isOverheat);
+  drawDurianBall(ctx, flail.x, flail.y, variety, (flail.angle || 0) + time * 6, isOverheat);
 }
 
 export function drawDurianBall(ctx, x, y, variety, rotAngle, big = false) {
