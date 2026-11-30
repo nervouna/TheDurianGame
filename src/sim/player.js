@@ -19,6 +19,7 @@ import {
   updatePows,
   updatePickups
 } from './props.js';
+import { updateCables } from './cables.js';
 import {
   spawnBioGasCloud,
   spawnFirePool,
@@ -319,6 +320,7 @@ export function updatePlaying(dt) {
   }
 
   updateCombatHazards(dt);
+  updateCables(dt);
   updatePows(dt);
   updatePickups(dt);
   updateEnemies(dt);

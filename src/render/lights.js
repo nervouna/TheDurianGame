@@ -1,4 +1,5 @@
 import { G, W, H } from '../core/state.js';
+import { getCableLightEmitters } from '../sim/cables.js';
 
 export const MAX_LIGHTS = 32;
 export const MAX_SHOCKWAVES = 4;
@@ -501,6 +502,13 @@ export function collectFrameLights(state = G) {
   }
 
   collectBiomeFixtures(candidates, biome, camX, time);
+
+  if (Array.isArray(state.cables) && state.cables.length > 0) {
+    const cableEmitters = getCableLightEmitters(camX, state.cables);
+    for (const em of cableEmitters) {
+      pushLight(candidates, camX, em.x, em.y, em.color, em.radiusUV, em.intensity, 32);
+    }
+  }
 
   if (candidates.length > MAX_LIGHTS) {
     candidates.sort((a, b) => (b.priority - a.priority) || (a.centerDist - b.centerDist));

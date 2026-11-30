@@ -106,6 +106,8 @@ export const G = {
   popups: [],
   shockwaves: [],
   props: [],
+  ruins: [],
+  cables: [],
   pows: [],
   waves: [],
   bossRef: null,
@@ -143,6 +145,8 @@ export function clearStageArrays() {
   G.popups = [];
   G.shockwaves = [];
   G.props = [];
+  G.ruins = [];
+  G.cables = [];
   G.pows = [];
   G.waves = [];
   G.bossRef = null;

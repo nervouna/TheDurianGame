@@ -122,9 +122,32 @@ const {
   createVehicleAnimState,
   updateVehicleAnim
 } = await import('../src/render/animation.js');
-const { hurtPlayer } = await import('../src/sim/combat.js');
+const { hurtPlayer, triggerExplosion, triggerThermobaricCombo } = await import('../src/sim/combat.js');
+const {
+  createStreetProp,
+  getPropDamageState,
+  damageStreetProp,
+  spawnDebris,
+  updateEffects
+} = await import('../src/sim/props.js');
+const {
+  buildStageCables,
+  applyCableImpulse,
+  updateCables,
+  drawCables,
+  getCableLightEmitters
+} = await import('../src/sim/cables.js');
 const { hdAssets } = await import('../src/assets.js');
-const { drawDurianFlail, drawHero, drawVehicle } = await import('../src/sprites.js');
+const {
+  getArtCache,
+  bakePropSprites,
+  bakeDebris,
+  drawDurianFlail,
+  drawHero,
+  drawVehicle,
+  drawProp,
+  drawRuin
+} = await import('../src/sprites.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -1355,6 +1378,359 @@ G.coopEnabled = false;
   }
 }
 
+// 15. Destructible Penang Setpieces (Multi-Damage States), Rigid-Body Debris & Overhead Verlet Cables
+// 15a. Sprites & Prop Placement Verification
+{
+  const debrisKinds = ['wok', 'stool', 'bowl', 'husk', 'plank', 'tile', 'rivet', 'gear', 'ice'];
+  const bakedDebris = bakeDebris();
+  const cachedArt = getArtCache();
+  for (const kind of debrisKinds) {
+    assert(bakedDebris[kind], `bakeDebris missing sprite for '${kind}'`);
+    assert(cachedArt.debris[kind], `getArtCache().debris missing sprite for '${kind}'`);
+  }
+
+  const propKinds = [
+    'hawker_cart',
+    'trishaw_decor',
+    'durian_tree',
+    'gas_tank',
+    'incense_urn',
+    'cryo_vat',
+    'kopitiam_table'
+  ];
+  const bakedProps = bakePropSprites();
+  for (const kind of propKinds) {
+    assert(bakedProps[kind], `bakePropSprites missing sprite for '${kind}'`);
+    assert(cachedArt.props[kind], `getArtCache().props missing sprite for '${kind}'`);
+  }
+
+  api.loadMission(0, 'ah_keong');
+  assert(
+    G.props.some((p) => p.type === 'kopitiam_table'),
+    'Expected George Town Mission 1 to include kopitiam_table setpieces'
+  );
+  assert(
+    G.props.every((p) => p.damageState === 'pristine' && p.maxHp > 0),
+    'Expected Mission 1 props to initialize with pristine damageState and maxHp'
+  );
+
+  api.startEndless(1);
+  assert(
+    G.props.some((p) => p.type === 'kopitiam_table'),
+    'Expected Endless street wave 1 to include kopitiam_table setpieces'
+  );
+}
+
+// 15b. Multi-Damage Prop State Transitions (pristine -> damaged -> ruined) & Ruins Decals
+{
+  api.setSeed(2028);
+  api.loadMission(0, 'ah_keong');
+  const testPropTypes = [
+    { type: 'hawker_cart', hp: 40, expectDebris: ['wok', 'bowl', 'plank'] },
+    { type: 'kopitiam_table', hp: 24, expectDebris: ['stool', 'bowl', 'plank'] },
+    { type: 'trishaw_decor', hp: 32, expectDebris: ['gear', 'rivet', 'plank'] },
+    { type: 'durian_tree', hp: 42, expectDebris: ['husk', 'plank'] },
+    { type: 'gas_tank', hp: 20, expectDebris: ['rivet', 'gear'] },
+    { type: 'incense_urn', hp: 24, expectDebris: ['tile'] },
+    { type: 'cryo_vat', hp: 20, expectDebris: ['ice', 'rivet'] }
+  ];
+
+  for (const spec of testPropTypes) {
+    G.props.length = 0;
+    G.ruins.length = 0;
+    G.debrisList.length = 0;
+    G.particles.length = 0;
+
+    const prop = createStreetProp({ x: 260, y: GROUND_Y, type: spec.type, hp: spec.hp, drop: 'pulp' });
+    G.props.push(prop);
+    assert(getPropDamageState(prop) === 'pristine' && prop.damageState === 'pristine', `${spec.type}: should start pristine`);
+
+    damageStreetProp(prop, 0, Math.floor(spec.hp * 0.25), 220);
+    assert(prop.damageState === 'pristine', `${spec.type}: >60% HP should stay pristine (hp=${prop.hp}/${prop.maxHp})`);
+    assert(Math.abs(prop.wobble) > 0, `${spec.type}: hit should impart tilt/wobble`);
+
+    damageStreetProp(prop, 0, Math.ceil(spec.hp * 0.35), 220);
+    assert(
+      prop.hp > 0 && prop.hp <= prop.maxHp * 0.6 && prop.damageState === 'damaged',
+      `${spec.type}: 1..60% HP should transition to damaged (hp=${prop.hp}/${prop.maxHp}, state=${prop.damageState})`
+    );
+
+    G.particles.length = 0;
+    for (let f = 0; f < 25; f++) {
+      updateEffects(1 / 60);
+    }
+    assert(G.particles.length > 0, `${spec.type}: damaged state should emit periodic smoke/spark puffs`);
+
+    damageStreetProp(prop, 0, prop.hp + 10, 220);
+    assert(prop.damageState === 'ruined', `${spec.type}: shattered prop should have damageState=ruined`);
+    assert(G.props.length === 0, `${spec.type}: broken prop should be removed from active G.props`);
+    assert(G.ruins.length === 1 && G.ruins[0].type === spec.type, `${spec.type}: broken prop should leave ruin decal`);
+    for (const kind of spec.expectDebris) {
+      assert(
+        G.debrisList.some((db) => db.kind === kind),
+        `${spec.type}: expected shatter debris kind '${kind}'`
+      );
+    }
+  }
+
+  for (let f = 0; f < 1200 && G.ruins.length > 0; f++) {
+    updateEffects(1 / 60);
+  }
+  assert(G.ruins.length === 0, 'Expected G.ruins decals to expire cleanly over time');
+}
+
+// 15c. Rigid-Body Penang Debris Physics (Gravity, Spin, Multi-Bounce ~0.48 Restitution, Friction & Settle)
+{
+  api.setSeed(8080);
+  api.loadMission(0, 'ah_keong');
+  G.debrisList.length = 0;
+
+  const bouncedKinds = ['wok', 'stool', 'bowl', 'husk', 'plank', 'tile', 'rivet', 'gear', 'ice'];
+  for (const kind of bouncedKinds) {
+    spawnDebris(220, GROUND_Y - 24, kind, 2);
+  }
+  for (const db of G.debrisList) {
+    db.vy = -190;
+    db.vx = 135;
+    db.vrot = 10;
+  }
+
+  const initialRot = G.debrisList[0].rot;
+  let maxObservedBounces = 0;
+  let sawRestitutionBounce = false;
+  let sawSettledWithFriction = false;
+
+  for (let f = 0; f < 240 && G.debrisList.length > 0; f++) {
+    const prevVys = G.debrisList.map((db) => db.vy);
+    updateEffects(1 / 60);
+    for (let i = 0; i < G.debrisList.length; i++) {
+      const db = G.debrisList[i];
+      assert(
+        Number.isFinite(db.x) &&
+          Number.isFinite(db.y) &&
+          Number.isFinite(db.vx) &&
+          Number.isFinite(db.vy) &&
+          Number.isFinite(db.rot) &&
+          Number.isFinite(db.vrot),
+        `Non-finite debris state for ${db.kind}`
+      );
+      assert(db.y <= GROUND_Y + 0.01, `Debris ${db.kind} fell below GROUND_Y (${db.y})`);
+      if ((db.bounceCount || 0) > maxObservedBounces) {
+        maxObservedBounces = db.bounceCount;
+      }
+      if (prevVys[i] > 50 && db.vy < 0) {
+        const ratio = Math.abs(db.vy / prevVys[i]);
+        if (ratio >= 0.38 && ratio <= 0.60) {
+          sawRestitutionBounce = true;
+        }
+      }
+      if (db.settled && db.vx === 0 && db.vrot === 0) {
+        sawSettledWithFriction = true;
+      }
+    }
+    if (f === 4) {
+      assert(G.debrisList[0] && G.debrisList[0].rot !== initialRot, 'Expected debris angular spin rot to update');
+    }
+  }
+
+  assert(maxObservedBounces >= 2, `Expected multi-bounce debris impacts >= 2, got ${maxObservedBounces}`);
+  assert(sawRestitutionBounce, 'Expected debris bounce restitution near ~0.48');
+  assert(sawSettledWithFriction, 'Expected settled debris horizontal/angular friction to bring pieces to rest');
+  assert(G.debrisList.length === 0, 'Expected debris pieces to fade out and despawn after settling');
+}
+
+// 15d. Overhead Verlet Cables Across All 5 Biomes, Blast Impulses, Lighting & NaN Resilience
+function assertValidCables(cables, label) {
+  assert(Array.isArray(cables) && cables.length >= 4, `${label}: expected >= 4 overhead cables`);
+  for (let c = 0; c < cables.length; c++) {
+    const cable = cables[c];
+    assert(
+      cable && Array.isArray(cable.nodes) && cable.nodes.length >= 9 && cable.nodes.length <= 11,
+      `${label}: cable ${c} node count must be 9..11 (got ${cable?.nodes?.length})`
+    );
+    const n0 = cable.nodes[0];
+    const nLast = cable.nodes[cable.nodes.length - 1];
+    assert(
+      Math.hypot(n0.x - cable.x1, n0.y - cable.y1) < 1e-4 &&
+        Math.hypot(nLast.x - cable.x2, nLast.y - cable.y2) < 1e-4,
+      `${label}: cable ${c} pinned endpoints moved`
+    );
+    for (let i = 0; i < cable.nodes.length; i++) {
+      const n = cable.nodes[i];
+      assert(
+        Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.prevX) && Number.isFinite(n.prevY),
+        `${label}: cable ${c} node ${i} has non-finite coordinate`
+      );
+      assert(n.y >= 4 && n.y <= GROUND_Y - 30, `${label}: cable ${c} node ${i} y out of sky range (${n.y})`);
+      if (i > 0) {
+        const prev = cable.nodes[i - 1];
+        const segDist = Math.hypot(n.x - prev.x, n.y - prev.y);
+        assert(
+          Number.isFinite(segDist) && segDist <= cable.segLen * 1.75,
+          `${label}: cable ${c} segment ${i} stretched too far (${segDist} > ${cable.segLen * 1.75})`
+        );
+      }
+    }
+    for (const fx of cable.fixtures) {
+      assert(
+        Number.isFinite(fx.swayAngle) &&
+          Number.isFinite(fx.swayVel) &&
+          Math.abs(fx.swayAngle) <= 1.26,
+        `${label}: cable ${c} invalid fixture sway (${fx.swayAngle}, ${fx.swayVel})`
+      );
+    }
+  }
+}
+
+{
+  const biomeExpectations = {
+    georgetown: 'lantern',
+    penang_hill: 'flag',
+    bayan_lepas: 'neon_node',
+    ferry_strait: 'flag',
+    balik_pulau: 'spore'
+  };
+
+  for (const [biome, expectedFixture] of Object.entries(biomeExpectations)) {
+    const cables = buildStageCables(biome, 3300);
+    assertValidCables(cables, `biome-${biome}`);
+    assert(
+      cables.some((cb) => cb.fixtures.some((fx) => fx.kind === expectedFixture)),
+      `Expected biome ${biome} cables to contain fixture kind '${expectedFixture}'`
+    );
+
+    const targetCable = cables[1];
+    const midNode = targetCable.nodes[Math.floor(targetCable.nodes.length / 2)];
+    assert(midNode.y >= 64 && midNode.y <= 118, `Expected ${biome} cable sag in sky ~68..112, got ${midNode.y}`);
+
+    const emittersBefore = getCableLightEmitters(0, cables);
+    assert(emittersBefore.length >= 1, `Expected visible cable light emitters in ${biome}`);
+    const beforeSnapshot = targetCable.nodes.map((n) => ({ x: n.x, y: n.y }));
+
+    const hitCount = applyCableImpulse(midNode.x, midNode.y + 16, 130, 260, cables);
+    assert(hitCount > 0, `${biome}: applyCableImpulse did not affect nearby cable nodes`);
+
+    let maxDisp = 0;
+    let maxSway = 0;
+    for (let f = 0; f < 24; f++) {
+      updateCables(1 / 60, cables, f / 60);
+      assertValidCables(cables, `biome-${biome}-step-${f}`);
+      for (let i = 1; i < targetCable.nodes.length - 1; i++) {
+        const d = Math.hypot(targetCable.nodes[i].x - beforeSnapshot[i].x, targetCable.nodes[i].y - beforeSnapshot[i].y);
+        if (d > maxDisp) maxDisp = d;
+      }
+      for (const fx of targetCable.fixtures) {
+        maxSway = Math.max(maxSway, Math.abs(fx.swayAngle));
+      }
+    }
+    assert(maxDisp > 2.0, `${biome}: expected visible cable node displacement > 2.0px, got ${maxDisp}`);
+    assert(maxSway > 0.04, `${biome}: expected hanging fixture sway > 0.04 rad, got ${maxSway}`);
+
+    const emittersAfter = getCableLightEmitters(0, cables);
+    const movedEmitter = emittersAfter.some((em, idx) => {
+      const prev = emittersBefore[idx];
+      return prev && Math.hypot(em.x - prev.x, em.y - prev.y) > 0.25;
+    });
+    assert(movedEmitter, `${biome}: expected dynamic light emitter position to follow swaying cable fixture`);
+
+    // Zero-dt, extreme impulse, and NaN recovery guards
+    updateCables(0, cables, 1.0);
+    for (let k = 0; k < 8; k++) {
+      applyCableImpulse(midNode.x, midNode.y, 180, 9500, cables);
+    }
+    updateCables(1 / 60, cables, 1.02);
+    assertValidCables(cables, `biome-${biome}-extreme`);
+
+    cables[0].nodes[3].x = Number.NaN;
+    cables[0].fixtures[0].swayAngle = Number.NaN;
+    updateCables(1 / 60, cables, 1.04);
+    assertValidCables(cables, `biome-${biome}-nan-recovery`);
+  }
+
+  // Gameplay integration: title preview + combat explosions + Thermobaric + heavy flail
+  api.openTitlePreview();
+  assertValidCables(G.cables, 'title-preview-cables');
+
+  api.setSeed(3030);
+  api.loadMission(0, 'ah_keong');
+  assertValidCables(G.cables, 'mission1-cables-init');
+  const firstCable = G.cables[1];
+  const restMid = {
+    x: firstCable.nodes[Math.floor(firstCable.nodes.length / 2)].x,
+    y: firstCable.nodes[Math.floor(firstCable.nodes.length / 2)].y
+  };
+
+  triggerExplosion(restMid.x, GROUND_Y - 12, 96, 80);
+  triggerThermobaricCombo(restMid.x + 25, GROUND_Y - 18, 56);
+  let maxLiveDisp = 0;
+  for (let f = 0; f < 20; f++) {
+    api.stepFrames(1);
+    assertValidCables(G.cables, `mission1-blast-${f}`);
+    const mid = G.cables[1].nodes[Math.floor(G.cables[1].nodes.length / 2)];
+    maxLiveDisp = Math.max(maxLiveDisp, Math.hypot(mid.x - restMid.x, mid.y - restMid.y));
+    assertValidLightPack(collectFrameLights(G), `mission1-cable-lights-${f}`);
+  }
+  assert(maxLiveDisp > 1.5, `Expected live combat blasts to displace Mission 1 overhead cables > 1.5px, got ${maxLiveDisp}`);
+
+  // Heavy flail release gust also ripples overhead cables
+  api.setSeed(3031);
+  api.loadMission(0, 'ah_keong');
+  const flailTargetCable = G.cables[1];
+  const flailRestMid = {
+    x: flailTargetCable.nodes[Math.floor(flailTargetCable.nodes.length / 2)].x,
+    y: flailTargetCable.nodes[Math.floor(flailTargetCable.nodes.length / 2)].y
+  };
+  api.setHeroX(flailRestMid.x);
+  api.setInputState({ keys: { KeyJ: true }, justPressed: { KeyJ: true } });
+  api.stepFrames(1);
+  api.setInputState({ keys: { KeyJ: true } });
+  api.stepFrames(16);
+  api.setInputState({ keys: { KeyW: true } });
+  let maxFlailCableDisp = 0;
+  for (let f = 0; f < 16; f++) {
+    api.stepFrames(1);
+    assertValidCables(G.cables, `mission1-flail-${f}`);
+    const mid = G.cables[1].nodes[Math.floor(G.cables[1].nodes.length / 2)];
+    maxFlailCableDisp = Math.max(maxFlailCableDisp, Math.hypot(mid.x - flailRestMid.x, mid.y - flailRestMid.y));
+  }
+  api.clearInputState();
+  assert(
+    maxFlailCableDisp > 0.5,
+    `Expected upward heavy flail release to ripple overhead cables > 0.5px, got ${maxFlailCableDisp}`
+  );
+
+  // Mock 2D draw compatibility across cables, multi-state props (procedural & HD), and ruins
+  const mockCtx = makeMockCanvas(512, 288).getContext('2d');
+  for (const biome of Object.keys(biomeExpectations)) {
+    const cables = buildStageCables(biome, 1000);
+    drawCables(mockCtx, 0, 1.25, cables);
+  }
+  for (const dState of ['pristine', 'damaged', 'ruined']) {
+    const p = createStreetProp({ x: 180, y: GROUND_Y, type: 'kopitiam_table', hp: 20 });
+    p.damageState = dState;
+    p.hp = dState === 'pristine' ? 20 : dState === 'damaged' ? 10 : 0;
+    drawProp(mockCtx, p, 1.25);
+  }
+  const savedPropSprites = { ...hdAssets.sprites };
+  hdAssets.sprites.prop_hawker_cart = { normal: makeMockCanvas(124, 136), flash: makeMockCanvas(124, 136) };
+  hdAssets.sprites.prop_trishaw_decor = { normal: makeMockCanvas(108, 88), flash: makeMockCanvas(108, 88) };
+  hdAssets.sprites.prop_durian_tree = { normal: makeMockCanvas(112, 172), flash: makeMockCanvas(112, 172) };
+  try {
+    for (const type of ['hawker_cart', 'trishaw_decor', 'durian_tree']) {
+      for (const dState of ['pristine', 'damaged', 'ruined']) {
+        const p = createStreetProp({ x: 220, y: GROUND_Y, type, hp: 36 });
+        p.damageState = dState;
+        p.hp = dState === 'pristine' ? 36 : dState === 'damaged' ? 18 : 0;
+        p.hitFlash = dState === 'damaged' ? 0.05 : 0;
+        drawProp(mockCtx, p, 1.25);
+      }
+    }
+  } finally {
+    hdAssets.sprites = savedPropSprites;
+  }
+  drawRuin(mockCtx, { x: 200, y: GROUND_Y, type: 'hawker_cart', life: 12, maxLife: 18 }, 1.25);
+}
+
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics & hybrid hero/vehicle animation verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris & blast-reactive overhead cables verified.`
 );

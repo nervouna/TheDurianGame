@@ -269,20 +269,58 @@ export function bakeSpecialExplosionSets() {
 
 // Bake flying pixel debris sprites
 export function bakeDebrisSprites() {
+  const ice = bakeSprite(9, 9, (cx) => {
+    px(cx, 2, 2, 5, 5, '#22d3ee');
+    px(cx, 3, 1, 3, 6, '#a5f3fc');
+    px(cx, 4, 3, 2, 2, '#ffffff');
+    dot(cx, 2, 5, '#0891b2');
+  });
+
+  const plank = bakeSprite(12, 6, (cx) => {
+    px(cx, 1, 1, 10, 4, '#bc6c25');
+    px(cx, 2, 1, 8, 1, '#ddb892');
+    px(cx, 2, 3, 6, 1, '#7f4f24');
+    dot(cx, 3, 2, '#adb5bd');
+    dot(cx, 9, 2, '#adb5bd');
+  });
+
+  const tile = bakeSprite(10, 8, (cx) => {
+    px(cx, 1, 2, 8, 4, '#9b2226');
+    px(cx, 2, 1, 6, 3, '#ca8a04');
+    px(cx, 3, 2, 4, 1, '#fde047');
+    dot(cx, 4, 1, '#ffffff');
+  });
+
   return {
     rivet: bakeSprite(8, 8, (cx) => {
       px(cx, 2, 2, 4, 4, '#6c757d');
       px(cx, 2, 2, 2, 2, '#dee2e6');
+      dot(cx, 5, 5, '#343a40');
     }),
-    wood: bakeSprite(10, 6, (cx) => {
-      px(cx, 1, 1, 8, 4, '#bc6c25');
-      px(cx, 2, 2, 6, 1, '#dda15e');
+    gear: bakeSprite(11, 11, (cx) => {
+      px(cx, 4, 1, 3, 9, '#6c757d');
+      px(cx, 1, 4, 9, 3, '#6c757d');
+      px(cx, 2, 2, 7, 7, '#adb5bd');
+      px(cx, 3, 3, 5, 5, '#ca8a04');
+      px(cx, 4, 4, 3, 3, '#140f1d');
+      dot(cx, 3, 3, '#fde047');
     }),
+    plank,
+    wood: plank,
     stool: bakeSprite(12, 12, (cx) => {
       px(cx, 2, 2, 8, 3, '#e63946');
       px(cx, 3, 2, 6, 1, '#ff758f');
       px(cx, 3, 5, 2, 5, '#c1121f');
       px(cx, 7, 5, 2, 5, '#9b2226');
+      dot(cx, 5, 3, '#9b2226');
+    }),
+    bowl: bakeSprite(11, 8, (cx) => {
+      px(cx, 1, 2, 9, 3, '#f8f9fa');
+      px(cx, 2, 4, 7, 2, '#dee2e6');
+      px(cx, 3, 6, 5, 1, '#adb5bd');
+      px(cx, 2, 2, 7, 1, '#1d3557');
+      dot(cx, 5, 3, '#e63946');
+      dot(cx, 4, 1, '#ffd166');
     }),
     wok: bakeSprite(14, 10, (cx) => {
       px(cx, 2, 4, 10, 4, '#343a40');
@@ -290,6 +328,8 @@ export function bakeDebrisSprites() {
       px(cx, 3, 4, 4, 1, '#adb5bd');
       px(cx, 1, 3, 2, 2, '#495057');
       px(cx, 11, 3, 2, 2, '#495057');
+      dot(cx, 1, 3, '#ca8a04');
+      dot(cx, 12, 3, '#ca8a04');
     }),
     husk: bakeSprite(10, 10, (cx) => {
       px(cx, 2, 3, 6, 5, '#4f772d');
@@ -297,12 +337,10 @@ export function bakeDebrisSprites() {
       dot(cx, 2, 2, '#31572c');
       dot(cx, 5, 1, '#31572c');
       dot(cx, 7, 2, '#31572c');
+      dot(cx, 8, 5, '#90a955');
     }),
-    ice_shard: bakeSprite(9, 9, (cx) => {
-      px(cx, 2, 2, 5, 5, '#48cae4');
-      px(cx, 3, 1, 3, 5, '#caf0f8');
-      dot(cx, 3, 2, '#ffffff');
-    }),
+    ice,
+    ice_shard: ice,
     wafer: bakeSprite(10, 10, (cx) => {
       // Iridescent Bayan Lepas silicon wafer shard!
       px(cx, 2, 2, 6, 6, '#3a0ca3');
@@ -310,6 +348,7 @@ export function bakeDebrisSprites() {
       px(cx, 2, 5, 5, 1, '#f72585');
       dot(cx, 4, 4, '#ffffff');
     }),
+    tile,
     tile_gold: bakeSprite(10, 7, (cx) => {
       // Kek Lok Si golden glazed pagoda tile!
       px(cx, 1, 2, 8, 3, '#ca8a04');

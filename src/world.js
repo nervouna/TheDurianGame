@@ -216,20 +216,24 @@ export function buildCampaignStage(stageIndex = 0) {
       { x: 935, y: GROUND_Y, type: 'trishaw_slug' }
     ];
     const props = [
-      { x: 185, y: GROUND_Y, type: 'trishaw', hp: 32, drop: 'pulp' },
+      { x: 185, y: GROUND_Y, type: 'trishaw_decor', hp: 32, drop: 'pulp' },
       { x: 290, y: GROUND_Y, type: 'crate', hp: 20, drop: 'bio' },
-      { x: 435, y: GROUND_Y, type: 'kopitiam_set', hp: 18, drop: 'pulp' },
+      { x: 435, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: 'pulp' },
       { x: 515, y: GROUND_Y, type: 'hawker_cart', hp: 38, drop: 'redprawn' },
       { x: 565, y: GROUND_Y, type: 'gas_tank', hp: 12, drop: null },
+      { x: 650, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: null },
       { x: 750, y: GROUND_Y, type: 'trishaw', hp: 32, drop: 'musang' },
       { x: 890, y: GROUND_Y, type: 'kopitiam_set', hp: 18, drop: null },
       { x: 1030, y: GROUND_Y, type: 'gas_tank', hp: 12, drop: null },
+      { x: 1105, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: 'pulp' },
       { x: 1185, y: GROUND_Y, type: 'hawker_cart', hp: 38, drop: 'blackthorn' },
-      { x: 1320, y: GROUND_Y, type: 'kopitiam_set', hp: 18, drop: 'pulp' },
+      { x: 1320, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: 'pulp' },
       { x: 1510, y: GROUND_Y, type: 'gas_tank', hp: 12, drop: null },
+      { x: 1620, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: null },
       { x: 1720, y: GROUND_Y, type: 'crate', hp: 20, drop: 'bamboo' },
       { x: 1880, y: GROUND_Y, type: 'hawker_cart', hp: 38, drop: 'mangosteen' },
       { x: 1945, y: GROUND_Y, type: 'gas_tank', hp: 12, drop: null },
+      { x: 2115, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: 'pulp' },
       { x: 2340, y: GROUND_Y, type: 'crate', hp: 20, drop: 'musang' },
       { x: 2620, y: GROUND_Y, type: 'crate', hp: 20, drop: 'bio' },
       { x: 2740, y: GROUND_Y, type: 'gas_tank', hp: 12, drop: null }
@@ -764,7 +768,9 @@ export function buildEndlessArena(waveNum = 1) {
 
   const props = [
     { x: 120, y: GROUND_Y, type: 'hawker_cart', hp: 38, drop: 'pulp' },
+    { x: 255, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: 'pulp' },
     { x: 380, y: GROUND_Y, type: waveNum % 2 === 0 ? 'cryo_vat' : 'gas_tank', hp: 14, drop: null },
+    { x: 505, y: GROUND_Y, type: 'kopitiam_table', hp: 20, drop: null },
     { x: 640, y: GROUND_Y, type: 'durian_tree', hp: 42, drop: 'musang' }
   ];
 

@@ -11,6 +11,7 @@ import {
 } from './props.js';
 import { spawnEnemy } from './enemies.js';
 import { openKopitiamShop } from './menus.js';
+import { applyCableImpulse } from './cables.js';
 
 export function checkBossPhaseTransition(e) {
   if (e.type === 'boss_emperor' && !e.emperorMutatedAnnounced && e.hp < e.maxHp * 0.65) {
@@ -22,6 +23,7 @@ export function checkBossPhaseTransition(e) {
     sfx.announce('DANGER! EMPEROR MUTATED!', 0.62, 1.05);
     spawnSNKExplosion(e.x, e.y, 5, 34, 1.2, 'thermobaric');
     spawnShockwave(e.x, e.y - 18, 165, 0.5, '#ff006e', 0.95);
+    applyCableImpulse(e.x, e.y - 18, 220, 340);
   }
 }
 
@@ -106,6 +108,7 @@ export function handleBossVictory(e) {
   addChromaPulse(1.0);
   spawnSNKExplosion(e.x, e.y, 11, 52, 1.5, 'thermobaric');
   spawnShockwave(e.x, e.y - 24, 210, 0.65, '#ffbe0b', 1.0);
+  applyCableImpulse(e.x, e.y - 24, 280, 480);
   spawnDebris(e.x, e.y, 'rivet', 14);
   spawnParticles(e.x, e.y, 65, ['#ffbe0b', '#ff006e', '#a3e635', '#ffffff'], 50, 260, 200, 4);
 

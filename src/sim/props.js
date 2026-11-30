@@ -4,6 +4,63 @@ import { DIFFICULTIES } from '../progression.js';
 import { sfx } from '../audio.js';
 import { triggerExplosion, damageEnemy } from './combat.js';
 
+const DEBRIS_PROFILES = {
+  wok: { restitution: 0.52, halfH: 4, bounces: 3 },
+  stool: { restitution: 0.48, halfH: 5, bounces: 3 },
+  bowl: { restitution: 0.44, halfH: 3, bounces: 3 },
+  husk: { restitution: 0.46, halfH: 4, bounces: 3 },
+  plank: { restitution: 0.44, halfH: 3, bounces: 3 },
+  wood: { restitution: 0.44, halfH: 3, bounces: 3 },
+  tile: { restitution: 0.46, halfH: 3, bounces: 3 },
+  tile_gold: { restitution: 0.46, halfH: 3, bounces: 3 },
+  rivet: { restitution: 0.50, halfH: 3, bounces: 3 },
+  gear: { restitution: 0.50, halfH: 4, bounces: 3 },
+  ice: { restitution: 0.48, halfH: 4, bounces: 3 },
+  ice_shard: { restitution: 0.48, halfH: 4, bounces: 3 }
+};
+
+export function getPropDamageState(pr) {
+  if (!pr) return 'pristine';
+  const maxHp = Math.max(1, pr.maxHp || pr.hp || 1);
+  if (pr.hp <= 0) return 'ruined';
+  if (pr.hp <= maxHp * 0.6) return 'damaged';
+  return 'pristine';
+}
+
+export function createStreetProp(def) {
+  const maxHp = Math.max(1, def.maxHp || def.hp || 20);
+  const hp = def.hp ?? maxHp;
+  const prop = {
+    ...def,
+    hp,
+    maxHp,
+    hitFlash: 0,
+    wobble: 0,
+    wobbleVel: 0,
+    tiltDir: 1,
+    smokeTimer: 0,
+    damageState: 'pristine'
+  };
+  prop.damageState = getPropDamageState(prop);
+  return prop;
+}
+
+function recordPropRuin(pr) {
+  if (!Array.isArray(G.ruins)) G.ruins = [];
+  G.ruins.push({
+    x: pr.x,
+    y: pr.y,
+    type: pr.type,
+    scorch: pr.type === 'gas_tank' || pr.type === 'hawker_cart',
+    cryo: pr.type === 'cryo_vat',
+    life: 18,
+    maxLife: 18
+  });
+  while (G.ruins.length > 32) {
+    G.ruins.shift();
+  }
+}
+
 export function spawnParticles(x, y, count, colors, speedMin = 30, speedMax = 150, grav = 320, size = 3) {
   for (let i = 0; i < count; i++) {
     const a = rng() * Math.PI * 2;
@@ -36,17 +93,24 @@ export function spawnSNKExplosion(x, y, count = 3, spread = 18, scale = 1.0, sty
 }
 
 export function spawnDebris(x, y, kind, count = 3) {
+  const profile = DEBRIS_PROFILES[kind] || { restitution: 0.48, halfH: 3, bounces: 3 };
   for (let i = 0; i < count; i++) {
+    const life = 2.4 + rng() * 0.9;
     G.debrisList.push({
-      x: x + (rng() - 0.5) * 12,
-      y: y - 6 - rng() * 10,
+      x: x + (rng() - 0.5) * 14,
+      y: y - 6 - rng() * 12,
       vx: (rng() - 0.5) * 230,
-      vy: -130 - rng() * 140,
+      vy: -135 - rng() * 140,
       rot: rng() * Math.PI * 2,
       vrot: (rng() - 0.5) * 16,
       kind,
-      bounces: 2,
-      life: 1.7 + rng() * 0.8
+      restitution: profile.restitution,
+      halfH: profile.halfH,
+      bounces: profile.bounces,
+      bounceCount: 0,
+      settled: false,
+      life,
+      maxLife: life
     });
   }
 }
@@ -87,9 +151,18 @@ export function awardCoins(amount, x, y) {
   }
 }
 
-export function damageStreetProp(pr, idx, dmg, _attackerX) {
+export function damageStreetProp(pr, idx, dmg, attackerX) {
+  if (!pr.maxHp) pr.maxHp = Math.max(1, pr.hp || 20);
+  const prevState = getPropDamageState(pr);
+  const hitDir = attackerX !== undefined && Number.isFinite(attackerX) ? (pr.x >= attackerX ? 1 : -1) : 1;
+
   pr.hp -= dmg;
   pr.hitFlash = 0.1;
+  pr.tiltDir = hitDir;
+  pr.wobbleVel = hitDir * 2.8;
+  pr.wobble = Math.max(-0.22, Math.min(0.22, (pr.wobble || 0) + hitDir * 0.08));
+  pr.damageState = getPropDamageState(pr);
+
   sfx.hitMeat(false);
   spawnParticles(pr.x, pr.y - 14, 7, ['#dda15e', '#adb5bd', '#ffbe0b'], 30, 120, 300, 3);
 
@@ -104,15 +177,33 @@ export function damageStreetProp(pr, idx, dmg, _attackerX) {
     });
   }
 
+  if (prevState === 'pristine' && pr.damageState === 'damaged') {
+    const chipKind =
+      pr.type === 'cryo_vat'
+        ? 'ice'
+        : pr.type === 'incense_urn'
+        ? 'tile'
+        : pr.type === 'gas_tank' || pr.type === 'trishaw' || pr.type === 'trishaw_decor'
+        ? 'rivet'
+        : pr.type === 'durian_tree'
+        ? 'husk'
+        : 'plank';
+    spawnDebris(pr.x, pr.y - 14, chipKind, 1);
+    spawnParticles(pr.x, pr.y - 18, 8, ['#495057', '#ffd166', '#adb5bd'], 25, 110, 260, 2);
+  }
+
   if (pr.hp > 0) return;
 
+  pr.damageState = 'ruined';
   awardCoins(5, pr.x, pr.y);
   if (pr.type === 'gas_tank') {
     triggerExplosion(pr.x, pr.y, 74, 70);
+    spawnDebris(pr.x, pr.y - 14, 'gear', 2);
   } else if (pr.type === 'cryo_vat') {
     sfx.freezeShatter();
     spawnSNKExplosion(pr.x, pr.y - 18, 3, 18, 1.0, 'cryo');
-    spawnDebris(pr.x, pr.y - 16, 'ice_shard', 6);
+    spawnDebris(pr.x, pr.y - 16, 'ice', 6);
+    spawnDebris(pr.x, pr.y - 14, 'rivet', 2);
     addPopup(pr.x, pr.y - 38, '液氮寒潮爆发!! FREEZE ALL!', '#67e8f9');
     if (pr.drop) spawnPickup(pr.x, pr.y, pr.drop);
     for (const e of G.enemies) {
@@ -123,7 +214,8 @@ export function damageStreetProp(pr, idx, dmg, _attackerX) {
     }
   } else if (pr.type === 'incense_urn') {
     sfx.pickup();
-    spawnDebris(pr.x, pr.y - 16, 'tile_gold', 5);
+    spawnDebris(pr.x, pr.y - 16, 'tile', 4);
+    spawnDebris(pr.x, pr.y - 16, 'tile_gold', 3);
     awardCoins(18, pr.x, pr.y);
     if (G.hero) G.hero.hp = Math.min(G.hero.maxHp, G.hero.hp + 15);
     if (pr.drop) spawnPickup(pr.x, pr.y, pr.drop);
@@ -136,19 +228,29 @@ export function damageStreetProp(pr, idx, dmg, _attackerX) {
 
     if (pr.type === 'hawker_cart') {
       spawnDebris(pr.x, pr.y - 20, 'wok', 2);
-      spawnDebris(pr.x, pr.y - 16, 'wood', 3);
+      spawnDebris(pr.x, pr.y - 18, 'bowl', 3);
+      spawnDebris(pr.x, pr.y - 16, 'plank', 3);
       addPopup(pr.x, pr.y - 42, '炒粿条铁锅飞天啦!!', '#ff9f1c');
-    } else if (pr.type === 'kopitiam_set') {
-      spawnDebris(pr.x, pr.y - 12, 'stool', 3);
-      spawnDebris(pr.x, pr.y - 14, 'teacup', 2);
+    } else if (pr.type === 'kopitiam_table' || pr.type === 'kopitiam_set') {
+      spawnDebris(pr.x, pr.y - 14, 'stool', 3);
+      spawnDebris(pr.x, pr.y - 16, 'bowl', 2);
+      spawnDebris(pr.x, pr.y - 14, 'plank', 2);
       addPopup(pr.x, pr.y - 34, '茶室红胶椅起飞!!', '#ff758f');
-    } else if (pr.type === 'trishaw') {
+    } else if (pr.type === 'trishaw' || pr.type === 'trishaw_decor') {
+      spawnDebris(pr.x, pr.y - 16, 'gear', 2);
       spawnDebris(pr.x, pr.y - 16, 'rivet', 4);
+      spawnDebris(pr.x, pr.y - 14, 'plank', 2);
       addPopup(pr.x, pr.y - 38, '花三轮散架啦!', '#ffd166');
+    } else if (pr.type === 'durian_tree') {
+      spawnDebris(pr.x, pr.y - 22, 'husk', 4);
+      spawnDebris(pr.x, pr.y - 18, 'plank', 3);
+      addPopup(pr.x, pr.y - 38, '百年榴莲树倒啦!', '#90a955');
     } else {
-      spawnDebris(pr.x, pr.y - 12, 'wood', 4);
+      spawnDebris(pr.x, pr.y - 12, 'plank', 4);
+      spawnDebris(pr.x, pr.y - 12, 'husk', 2);
     }
   }
+  recordPropRuin(pr);
   G.props.splice(idx, 1);
 }
 
@@ -253,6 +355,36 @@ export function updateEffects(dt) {
 
   for (const pr of G.props) {
     if (pr.hitFlash > 0) pr.hitFlash = Math.max(0, pr.hitFlash - dt);
+    if (pr.wobble !== undefined || pr.wobbleVel !== undefined) {
+      const accel = -180 * (pr.wobble || 0) - 12 * (pr.wobbleVel || 0);
+      pr.wobbleVel = (pr.wobbleVel || 0) + accel * dt;
+      pr.wobble = Math.max(-0.25, Math.min(0.25, (pr.wobble || 0) + pr.wobbleVel * dt));
+      if (Math.abs(pr.wobble) < 0.002 && Math.abs(pr.wobbleVel) < 0.02) {
+        pr.wobble = 0;
+        pr.wobbleVel = 0;
+      }
+    }
+    pr.damageState = getPropDamageState(pr);
+    if (pr.damageState === 'damaged') {
+      pr.smokeTimer = (pr.smokeTimer || 0) + dt;
+      if (pr.smokeTimer >= 0.32) {
+        pr.smokeTimer = 0;
+        const cols =
+          pr.type === 'cryo_vat'
+            ? ['#a5f3fc', '#67e8f9', '#ffffff']
+            : pr.type === 'incense_urn'
+            ? ['#fde047', '#f59e0b']
+            : ['#495057', '#6c757d', '#ff9f1c'];
+        spawnParticles(pr.x + (rng() - 0.5) * 14, pr.y - 22, 1, cols, 12, 38, -65, 2);
+      }
+    }
+  }
+
+  if (Array.isArray(G.ruins)) {
+    for (let i = G.ruins.length - 1; i >= 0; i--) {
+      G.ruins[i].life -= dt;
+      if (G.ruins[i].life <= 0) G.ruins.splice(i, 1);
+    }
   }
 
   for (let i = G.lightningArcs.length - 1; i >= 0; i--) {
@@ -276,22 +408,39 @@ export function updateEffects(dt) {
 
   for (let i = G.debrisList.length - 1; i >= 0; i--) {
     const db = G.debrisList[i];
-    db.vy += GRAVITY * 0.85 * dt;
-    db.x += db.vx * dt;
-    db.y += db.vy * dt;
-    db.rot += db.vrot * dt;
-    db.life -= dt;
-    if (db.y >= GROUND_Y - 2 && db.vy > 0) {
-      db.y = GROUND_Y - 2;
-      if (db.bounces > 0) {
-        db.bounces--;
-        db.vy *= -0.46;
-        db.vx *= 0.72;
-      } else {
-        db.vy = 0;
-        db.vx *= 0.8;
+    const floorY = GROUND_Y - (db.halfH || 3);
+    if (!db.settled) {
+      db.vy += GRAVITY * 0.9 * dt;
+      db.x += db.vx * dt;
+      db.y += db.vy * dt;
+      db.rot += db.vrot * dt;
+
+      if (db.y >= floorY && db.vy > 0) {
+        db.y = floorY;
+        db.bounceCount = (db.bounceCount || 0) + 1;
+        if ((db.bounces || 0) > 0 && db.vy > 36) {
+          db.bounces--;
+          const rest = Number.isFinite(db.restitution) ? db.restitution : 0.48;
+          db.vy = -db.vy * rest;
+          db.vx *= 0.74;
+          db.vrot = db.vrot * 0.65 + db.vx * 0.035;
+        } else {
+          db.vy = 0;
+          db.settled = true;
+          db.vx *= 0.65;
+          db.vrot *= 0.4;
+        }
       }
+    } else {
+      db.x += db.vx * dt;
+      db.rot += db.vrot * dt;
+      const slideDamp = Math.max(0, 1 - 9.5 * dt);
+      db.vx *= slideDamp;
+      db.vrot *= Math.max(0, 1 - 12 * dt);
+      if (Math.abs(db.vx) < 4) db.vx = 0;
+      if (Math.abs(db.vrot) < 0.25) db.vrot = 0;
     }
+    db.life -= dt;
     if (db.life <= 0) G.debrisList.splice(i, 1);
   }
 
