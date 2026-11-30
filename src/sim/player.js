@@ -26,10 +26,12 @@ import {
   cycleDurianVariety,
   eatDurianHeal,
   throwHeroSubWeapon,
+  resetHeroFlail,
   updateHeroFlail,
   updateCombatHazards,
   updateBullets
 } from './combat.js';
+import { createVerletChain } from './verlet_chain.js';
 import {
   tryMountOrEjectVehicle,
   updateMountedVehicle,
@@ -92,9 +94,16 @@ export function createHeroEntity(heroId, x, playerIndex = 0) {
 }
 
 export function createFlailFor(h) {
+  const facing = h && h.facing ? (h.facing >= 0 ? 1 : -1) : 1;
+  const handOffsetX = facing * 8;
+  const anchorX = (h ? h.x : 0) + handOffsetX;
+  const anchorY = (h ? h.y : GROUND_Y) - 24;
+  const chain = createVerletChain(anchorX, anchorY, 7, 10);
+  const tip = chain.nodes[chain.nodes.length - 1];
+
   return {
-    x: h.x - 16,
-    y: h.y - 16,
+    x: tip.x,
+    y: tip.y,
     vx: 0,
     vy: 0,
     state: 'idle',
@@ -105,9 +114,10 @@ export function createFlailFor(h) {
     angle: 0,
     radius: 9,
     speed: 0,
-    handOffsetX: 8,
+    handOffsetX,
     hitSet: new Set(),
-    trail: []
+    chain,
+    trail: chain.trail
   };
 }
 
@@ -125,10 +135,7 @@ export function prepareHeroForStage(h, f, spawnX) {
   if (h.hp <= 0) h.hp = Math.round(h.maxHp * 0.6);
   if (hasPerk('nyonya_shield')) h.shield = 30;
   if (hasPerk('thermobaric_master')) h.bioBombs += 2;
-  f.x = h.x - 16;
-  f.y = h.y - 16;
-  f.state = 'idle';
-  f.trail = [];
+  resetHeroFlail(h, f);
 }
 
 function readPlayerControls(p) {

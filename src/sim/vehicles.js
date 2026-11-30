@@ -12,7 +12,8 @@ import {
 import {
   getBaseDamageBonus,
   triggerExplosion,
-  damageEnemy
+  damageEnemy,
+  resetHeroFlail
 } from './combat.js';
 import { isBossType } from './enemies.js';
 
@@ -41,6 +42,11 @@ export function spawnVehicleEntity(def) {
   };
 }
 
+function getFlailForPlayer(p) {
+  if (!p) return null;
+  return p.playerIndex === 1 ? G.coopFlail : G.flail;
+}
+
 export function ejectFromVehicle(p, detonate = true) {
   const v = p.vehicle;
   if (!v) return;
@@ -49,6 +55,7 @@ export function ejectFromVehicle(p, detonate = true) {
   p.vy = -275;
   p.onGround = false;
   p.invuln = 1.1;
+  resetHeroFlail(p, getFlailForPlayer(p));
   sfx.jump();
 
   if (detonate) {
@@ -69,6 +76,7 @@ export function tryMountOrEjectVehicle(p, mountJust) {
     if (!v.rider && !v.ejecting && v.hp > 0 && Math.hypot(v.x - p.x, v.y - p.y) < 42) {
       p.vehicle = v;
       v.rider = p;
+      resetHeroFlail(p, getFlailForPlayer(p));
       sfx.pickup(v.type === 'wok_mech' ? 'WOK MECH ONLINE!' : 'TRISHAW SLUG READY!');
       triggerAchievement('trishaw_rider');
       addPopup(v.x, v.y - 52, v.type === 'wok_mech' ? '铁锅重装机甲合体!!' : '武装花三轮启动!!', '#ffd166');
