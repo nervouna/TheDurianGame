@@ -600,6 +600,7 @@ export function createRenderPipeline(displayCanvas, options = {}) {
   const glState = hasOffscreen ? initWebGL2(displayCanvas, options) : null;
   const webglAvailable = Boolean(glState);
   const backend = webglAvailable ? 'webgl2' : 'canvas2d';
+  G.renderBackend = backend;
   syncScanlinesOverlay(currentPreset, webglAvailable);
 
   let displayCtx = null;

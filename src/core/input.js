@@ -27,7 +27,8 @@ const PREVENT_SCROLL_CODES = new Set([
   'ArrowDown',
   'ArrowLeft',
   'ArrowRight',
-  'Tab'
+  'Tab',
+  'F3'
 ]);
 
 const GAMEPAD_MAP = [

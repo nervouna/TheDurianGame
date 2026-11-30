@@ -293,6 +293,7 @@ export function damageStreetProp(pr, idx, dmg, attackerX) {
 export function rescuePow(pow) {
   pow.state = 'salute';
   pow.timer = 1.15;
+  G.rescueTimer = 1.6;
   G.score += 500;
   G.stagePowsRescued++;
   G.save.totalPows = (G.save.totalPows || 0) + 1;

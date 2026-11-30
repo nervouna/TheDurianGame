@@ -198,6 +198,7 @@ const {
 } = await import('../src/sim/perks.js');
 const { applyBootQueryParams } = await import('../src/core/bridge.js');
 const { hasInputOverride } = await import('../src/core/input.js');
+const { getHeroPortraitMood, drawHUD } = await import('../src/ui.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -4005,7 +4006,208 @@ function createMockAudioContext(sampleRate = 44100) {
     };
   }
 
+  // 22. M6.2 Arcade HUD Polish: 6 Reactive Portrait Moods, [F3] Perf Pill Toggle, Combo Meter & Cinema Letterbox Auto-Hide
+  {
+    const baseHero = () => ({
+      heroId: 'ah_keong',
+      hp: 100,
+      maxHp: 100,
+      shield: 0,
+      heat: 25,
+      hurtTimer: 0,
+      invuln: 0,
+      overheatTimer: 0,
+      eatAnim: 0,
+      vehicle: null,
+      durianType: 'kampung',
+      ammo: { kampung: Infinity, musang: 12, bio: 12, redprawn: 12, blackthorn: 8, bamboo: 8 },
+      bioBombs: 4,
+      pulpRations: 3
+    });
+
+    const baseGs = () => ({
+      state: 'playing',
+      mode: 'campaign',
+      time: 1.5,
+      score: 12345,
+      coins: 88,
+      revives: 1,
+      combo: 0,
+      comboTimer: 0,
+      comboPop: 0,
+      stageIndex: 0,
+      endlessWave: 1,
+      letterbox: 0,
+      flail: { state: 'idle' },
+      bossRef: null,
+      bossIntro: null,
+      pows: [],
+      rescueTimer: 0,
+      showPerfHud: true,
+      fps: 60,
+      renderBackend: 'WGL2',
+      fxPreset: 'FULL',
+      muted: false,
+      save: { stars: 7 }
+    });
+
+    // 22a. Verify all 6 distinct reactive portrait moods from getHeroPortraitMood
+    assert(getHeroPortraitMood(baseHero(), baseGs()) === 'normal', 'Expected normal portrait mood');
+
+    const grinComboGs = { ...baseGs(), combo: 8 };
+    assert(getHeroPortraitMood(baseHero(), grinComboGs) === 'grin', 'Expected grin mood at combo >= 8');
+
+    const grinVehHero = { ...baseHero(), vehicle: { type: 'trishaw_slug', hp: 100, maxHp: 125, muzzleTimer: 0, mortarCd: 0 } };
+    assert(getHeroPortraitMood(grinVehHero, baseGs()) === 'grin', 'Expected grin mood while riding vehicle');
+
+    const grinRescueGs = { ...baseGs(), rescueTimer: 0.9 };
+    assert(getHeroPortraitMood(baseHero(), grinRescueGs) === 'grin', 'Expected grin mood after POW rescue');
+
+    const roarFlailGs = { ...baseGs(), flail: { state: 'spin' } };
+    assert(getHeroPortraitMood(baseHero(), roarFlailGs) === 'roaring', 'Expected roaring mood on flail spin');
+
+    const roarVehHero = { ...baseHero(), vehicle: { type: 'wok_mech', hp: 140, maxHp: 165, muzzleTimer: 0.05, mortarCd: 0 } };
+    assert(getHeroPortraitMood(roarVehHero, baseGs()) === 'roaring', 'Expected roaring mood when firing vehicle turret');
+
+    const roarBossGs = { ...baseGs(), bossRef: { hp: 400, maxHp: 1000 } };
+    assert(getHeroPortraitMood(baseHero(), roarBossGs) === 'roaring', 'Expected roaring mood when Boss < 50% HP');
+
+    const eatHero = { ...baseHero(), eatAnim: 0.35 };
+    assert(getHeroPortraitMood(eatHero, roarBossGs) === 'eating', 'Expected eating mood over roaring');
+
+    const overheatHero = { ...baseHero(), eatAnim: 0.35, overheatTimer: 6.0 };
+    assert(getHeroPortraitMood(overheatHero, roarBossGs) === 'overheat', 'Expected overheat mood over eating');
+
+    const hurtTimerHero = { ...baseHero(), overheatTimer: 6.0, hurtTimer: 0.2 };
+    assert(getHeroPortraitMood(hurtTimerHero, roarBossGs) === 'hurt', 'Expected hurt mood over overheat via hurtTimer');
+
+    const hurtInvulnHero = { ...baseHero(), invuln: 0.8 };
+    assert(getHeroPortraitMood(hurtInvulnHero, baseGs()) === 'hurt', 'Expected hurt mood via invuln > 0.6');
+
+    // 22b. Verify [F3] toggles G.showPerfHud cleanly
+    api.loadMission(0, 'ah_keong');
+    assert(G.showPerfHud === true, 'Expected G.showPerfHud to default to true');
+    tapKey('F3');
+    assert(G.showPerfHud === false, 'Expected F3 to toggle G.showPerfHud to false');
+    assert(G.toastText === 'PERF HUD: OFF', `Expected PERF HUD: OFF toast, got ${G.toastText}`);
+    tapKey('F3');
+    assert(G.showPerfHud === true, 'Expected second F3 to restore G.showPerfHud to true');
+    assert(G.toastText === 'PERF HUD: ON', `Expected PERF HUD: ON toast, got ${G.toastText}`);
+
+    // 22c. Verify drawHUD renders cleanly across all 3 heroes, all 6 moods, SSS combo, letterbox=1, and showPerfHud=true
+    const makeSpyCtx = () => {
+      const texts = [];
+      const rects = [];
+      const base = makeMockCanvas(1024, 576).getContext('2d');
+      return {
+        texts,
+        rects,
+        ctx: {
+          ...base,
+          canvas: { width: 1024, height: 576 },
+          fillRect(x, y, w, h) {
+            rects.push({ x, y, w, h, fill: this.fillStyle });
+          },
+          fillText(txt, x, y) {
+            texts.push({ txt: String(txt), x, y });
+          }
+        }
+      };
+    };
+
+    const moodConfigs = [
+      { mood: 'normal', heroPatch: {}, gsPatch: {} },
+      { mood: 'grin', heroPatch: {}, gsPatch: { combo: 12 } },
+      { mood: 'roaring', heroPatch: {}, gsPatch: { flail: { state: 'swing' } } },
+      { mood: 'eating', heroPatch: { eatAnim: 0.4 }, gsPatch: {} },
+      { mood: 'overheat', heroPatch: { overheatTimer: 5.0, heat: 100 }, gsPatch: {} },
+      { mood: 'hurt', heroPatch: { hurtTimer: 0.25 }, gsPatch: {} }
+    ];
+
+    for (const heroId of heroes) {
+      for (const cfg of moodConfigs) {
+        const h = { ...baseHero(), heroId, ...cfg.heroPatch };
+        const gs = { ...baseGs(), hero: h, ...cfg.gsPatch };
+        assert(
+          getHeroPortraitMood(h, gs) === cfg.mood,
+          `Mood setup mismatch for ${heroId}/${cfg.mood}`
+        );
+        const spy = makeSpyCtx();
+        drawHUD(spy.ctx, gs);
+        assert(
+          spy.texts.some((t) => t.txt.startsWith('1P ')),
+          `Expected 1P label in drawHUD for ${heroId}/${cfg.mood}`
+        );
+        assert(
+          spy.texts.some((t) => t.txt.includes('60 FPS | WGL2 | FULL')),
+          `Expected telemetry pill text in drawHUD for ${heroId}/${cfg.mood}`
+        );
+        assert(spy.rects.length >= 20, `Expected crisp portrait + HUD rects for ${heroId}/${cfg.mood}`);
+      }
+    }
+
+    // SSS Combo + Boss Bar + Perf Pill tucked above Boss Bar
+    {
+      const spy = makeSpyCtx();
+      const sssGs = {
+        ...baseGs(),
+        hero: baseHero(),
+        combo: 45,
+        comboTimer: 2.9,
+        comboPop: 0.85,
+        bossRef: { hp: 320, maxHp: 1000, parts: [{ broken: false }, { broken: true }] },
+        bossTitle: 'TEST OVERLORD'
+      };
+      drawHUD(spy.ctx, sssGs);
+      assert(
+        spy.texts.some((t) => t.txt === 'SSS') &&
+          spy.texts.some((t) => t.txt === '45 HIT') &&
+          spy.texts.some((t) => t.txt === 'DURIAN GOD!!'),
+        `Expected SSS combo rank meter text, saw=${JSON.stringify(spy.texts)}`
+      );
+      const pillEntry = spy.texts.find((t) => t.txt.includes('60 FPS | WGL2 | FULL'));
+      assert(pillEntry && pillEntry.y < 264, `Expected perf pill tucked above Boss HP bar, got y=${pillEntry?.y}`);
+    }
+
+    // Cinema letterbox = 1 auto-hides top 3 HUD panels and perf pill
+    {
+      const spy = makeSpyCtx();
+      const lbGs = {
+        ...baseGs(),
+        hero: baseHero(),
+        letterbox: 1,
+        bossIntro: { timer: 1.5, maxTimer: 2.0, bossType: 'boss', name: 'KRAKEN', subtitle: 'TEST', accentColor: '#ffbe0b' }
+      };
+      drawHUD(spy.ctx, lbGs);
+      assert(
+        !spy.texts.some((t) => t.txt.startsWith('1P ') || t.txt.startsWith('SCORE ')),
+        `Expected top HUD panels auto-hidden when letterbox=1, saw=${JSON.stringify(spy.texts)}`
+      );
+      assert(
+        !spy.texts.some((t) => t.txt.includes('FPS |')),
+        'Expected perf pill hidden when letterbox=1'
+      );
+    }
+
+    // Live renderUI integration check for [F3] toggle
+    api.loadMission(0, 'ah_keong');
+    const liveSpyOn = makeSpyCtx();
+    renderUI(liveSpyOn.ctx, 1024, 576);
+    assert(
+      liveSpyOn.texts.some((t) => t.txt.includes('FPS | 2D | FULL')),
+      `Expected renderUI to render live perf pill when showPerfHud=true, saw=${JSON.stringify(liveSpyOn.texts)}`
+    );
+    tapKey('F3');
+    const liveSpyOff = makeSpyCtx();
+    renderUI(liveSpyOff.ctx, 1024, 576);
+    assert(
+      !liveSpyOff.texts.some((t) => t.txt.includes('FPS |')),
+      'Expected renderUI to hide perf pill when showPerfHud=false'
+    );
+    tapKey('F3');
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers, M5.2 game-feel polish, M5.3 6 transformative perks + Kopitiam synergies & M6.1 Attract Mode (61s/3660f in ${attractSummary.runtimeMs}ms, maxX=${attractSummary.maxHeroX}, score=${attractSummary.maxScore}, combo=${attractSummary.maxCombo}, swings=${attractSummary.sawSwings}, deflects=${attractSummary.sawDeflect}, thermo=${attractSummary.sawThermobaric}, veh=${attractSummary.sawVehicleMount}/${attractSummary.sawVehicleEject}) verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers, M5.2 game-feel polish, M5.3 6 transformative perks + Kopitiam synergies, M6.1 Attract Mode (61s/3660f in ${attractSummary.runtimeMs}ms, maxX=${attractSummary.maxHeroX}, score=${attractSummary.maxScore}, combo=${attractSummary.maxCombo}, swings=${attractSummary.sawSwings}, deflects=${attractSummary.sawDeflect}, thermo=${attractSummary.sawThermobaric}, veh=${attractSummary.sawVehicleMount}/${attractSummary.sawVehicleEject}) & M6.2 HUD portraits/combo/F3 telemetry verified.`
   );
 }

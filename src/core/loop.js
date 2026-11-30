@@ -218,6 +218,12 @@ function executeFixedTick(callbacks) {
   if (wasJustPressed('KeyV')) {
     cycleFxPreset(callbacks.pipeline);
   }
+  if (wasJustPressed('F3')) {
+    G.showPerfHud = !G.showPerfHud;
+    G.toastText = `PERF HUD: ${G.showPerfHud ? 'ON' : 'OFF'}`;
+    G.toastTimer = 1.4;
+    sfx.menuMove();
+  }
 
   if (G.state === 'playing') {
     if (wasJustPressed('KeyM')) sfx.toggleMute();
