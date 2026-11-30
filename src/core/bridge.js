@@ -45,7 +45,33 @@ function getBossSnapshot() {
     maxHp: G.bossRef.maxHp,
     phase: G.bossRef.phase,
     x: G.bossRef.x,
-    y: G.bossRef.y
+    y: G.bossRef.y,
+    parts: Array.isArray(G.bossRef.parts)
+      ? G.bossRef.parts.map((pt) => ({
+          id: pt.id,
+          label: pt.label,
+          ox: pt.ox,
+          oy: pt.oy,
+          r: pt.r,
+          hp: pt.hp,
+          maxHp: pt.maxHp,
+          broken: Boolean(pt.broken)
+        }))
+      : [],
+    telegraph: G.bossRef.telegraph
+      ? {
+          kind: G.bossRef.telegraph.kind,
+          timer: G.bossRef.telegraph.timer,
+          maxTimer: G.bossRef.telegraph.maxTimer,
+          x1: G.bossRef.telegraph.x1,
+          y1: G.bossRef.telegraph.y1,
+          x2: G.bossRef.telegraph.x2,
+          y2: G.bossRef.telegraph.y2,
+          targetX: G.bossRef.telegraph.targetX,
+          targetY: G.bossRef.telegraph.targetY,
+          color: G.bossRef.telegraph.color
+        }
+      : null
   };
 }
 
@@ -73,13 +99,39 @@ export function createInspectionBridge(loopCallbacks) {
       endlessWave: G.endlessWave,
       biome: G.currentBiome,
       time: G.time,
+      timeScale: G.timeScale,
       camX: G.camX,
+      cameraZoom: G.cameraZoom,
+      cameraTargetZoom: G.cameraTargetZoom,
+      cameraFocusX: G.cameraFocusX,
+      cameraFocusY: G.cameraFocusY,
+      letterbox: G.letterbox,
       score: G.score,
       coins: G.coins,
       combo: G.combo,
       maxStageCombo: G.maxStageCombo,
       hero: getHeroSnapshot(),
       boss: getBossSnapshot(),
+      bossIntro: G.bossIntro
+        ? {
+            timer: G.bossIntro.timer,
+            maxTimer: G.bossIntro.maxTimer,
+            bossType: G.bossIntro.bossType,
+            name: G.bossIntro.name,
+            subtitle: G.bossIntro.subtitle,
+            accentColor: G.bossIntro.accentColor
+          }
+        : null,
+      bossFinisher: G.bossFinisher
+        ? {
+            timer: G.bossFinisher.timer,
+            maxTimer: G.bossFinisher.maxTimer,
+            x: G.bossFinisher.x,
+            y: G.bossFinisher.y,
+            explosionTick: G.bossFinisher.explosionTick,
+            bossType: G.bossFinisher.boss ? G.bossFinisher.boss.type : null
+          }
+        : null,
       enemies: G.enemies.length,
       vehicles: G.vehicles.length,
       bullets: G.bullets.length,
@@ -120,6 +172,7 @@ export function createInspectionBridge(loopCallbacks) {
     if (G.hero) {
       G.hero.x = x;
       G.camX = Math.max(0, Math.min(G.levelLength - W, x - 180));
+      G.camProgressX = G.camX;
       if (G.hero.anim && Math.abs(x - G.hero.anim.lastX) > 40) {
         resetHeroAnim(G.hero.anim, x, G.hero.y, G.hero.facing || 1, G.hero.heroId);
       }
@@ -163,6 +216,11 @@ export function createInspectionBridge(loopCallbacks) {
     }
     if (phase >= 2 && G.bossRef) {
       G.bossRef.hp = Math.max(1, Math.round(G.bossRef.maxHp * 0.45));
+      G.bossIntro = null;
+      G.letterbox = 0;
+      G.cameraZoom = 1;
+      G.cameraTargetZoom = 1;
+      G.bossRef.shootTimer = 0.15;
       checkBossPhaseTransition(G.bossRef);
       stepFrames(1);
     }
@@ -305,10 +363,22 @@ export function applyBootQueryParams(bridge, pipeline, renderFn) {
 
   const scene = params.get('scene');
   if (scene && bridge) {
-    const handler = SCENE_HANDLERS[scene.trim().toLowerCase()];
-    if (handler) {
-      handler(bridge);
+    const key = scene.trim().toLowerCase();
+    const phaseParam = Number(params.get('phase'));
+    const bossMatch = /^boss([1-5])$/.exec(key);
+    if (bossMatch && Number.isFinite(phaseParam) && phaseParam >= 2) {
+      bridge.jumpToBoss(Number(bossMatch[1]) - 1, 'ah_keong', phaseParam);
       applied = true;
+    } else {
+      const handler = SCENE_HANDLERS[key];
+      if (handler) {
+        handler(bridge);
+        applied = true;
+      }
+    }
+    const stepParam = Number(params.get('step'));
+    if (applied && Number.isFinite(stepParam) && stepParam > 0) {
+      bridge.stepFrames(Math.min(600, Math.floor(stepParam)));
     }
   }
 

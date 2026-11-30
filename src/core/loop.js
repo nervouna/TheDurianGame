@@ -1,4 +1,4 @@
-import { W, G } from './state.js';
+import { W, H, G } from './state.js';
 import { pollInput, endInputFrame, wasJustPressed } from './input.js';
 import { sfx } from '../audio.js';
 import { FX_PRESETS, normalizeFxPreset, syncScanlinesOverlay } from '../render/webgl_pipeline.js';
@@ -75,17 +75,88 @@ function cycleFxPreset(pipeline) {
   return next;
 }
 
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
 export function updateCamera(dt) {
   if (!G.hero) return;
+  const maxCam = Math.max(0, G.levelLength - W);
+  const lookAhead = (G.hero.facing >= 0 ? 1 : -1) * 36;
+
+  if (G.bossFinisher && G.bossFinisher.timer > 0) {
+    const desiredCam = clamp(G.bossFinisher.x - W * 0.56, 0, maxCam);
+    G.camX += (desiredCam - G.camX) * Math.min(1, 6 * dt);
+    return;
+  }
+
+  if (G.bossRef && G.bossRef.hp > 0) {
+    const midCam = (G.hero.x + G.bossRef.x) * 0.5 - W * 0.5;
+    const minShowBoss = G.bossRef.x - (W - 64);
+    const introBias = G.bossRef.x - W * 0.68;
+    const desiredCam =
+      G.bossIntro && G.bossIntro.timer > 0
+        ? clamp(introBias, 0, maxCam)
+        : clamp(Math.max(minShowBoss, midCam), 0, maxCam);
+    G.camX += (desiredCam - G.camX) * Math.min(1, 6.5 * dt);
+    return;
+  }
+
   if (G.mode === 'campaign') {
-    const targetCam = Math.max(G.camX, Math.min(G.levelLength - W, G.hero.x - W * 0.36));
-    const desiredCam = G.bossRef
-      ? Math.min(G.levelLength - W, Math.max(G.levelLength - W - 36, targetCam))
-      : Math.max(0, Math.min(G.levelLength - W, G.hero.x - W * 0.38));
+    G.camProgressX = Math.max(G.camProgressX || 0, clamp(G.hero.x - W * 0.44, 0, maxCam));
+    const targetCam = G.hero.x + lookAhead - W * 0.40;
+    const minFloor = Math.max(0, G.camProgressX - 36);
+    const desiredCam = clamp(Math.max(minFloor, targetCam), 0, maxCam);
     G.camX += (desiredCam - G.camX) * Math.min(1, 7 * dt);
   } else {
-    const desiredCam = Math.max(0, Math.min(G.levelLength - W, G.hero.x - W * 0.5));
+    const desiredCam = clamp(G.hero.x + lookAhead - W * 0.5, 0, maxCam);
     G.camX += (desiredCam - G.camX) * Math.min(1, 7 * dt);
+  }
+}
+
+export function updateDirectorCamera(dt) {
+  let targetZoom = 1.0;
+  let targetLetterbox = 0;
+  let targetFocusX = W * 0.5;
+  let targetFocusY = H * 0.5;
+
+  if (G.state === 'playing') {
+    if (G.bossFinisher && G.bossFinisher.timer > 0) {
+      const closing = G.bossFinisher.timer <= 0.28;
+      targetZoom = closing ? 1.0 : 1.26;
+      targetLetterbox = closing ? 0 : 1;
+      targetFocusX = clamp(G.bossFinisher.x - G.camX, 56, W - 56);
+      targetFocusY = clamp(G.bossFinisher.y, 56, H - 56);
+    } else if (G.bossIntro && G.bossIntro.timer > 0) {
+      const closing = G.bossIntro.timer <= 0.25;
+      targetZoom = closing ? 1.0 : 1.18;
+      targetLetterbox = closing ? 0 : 1;
+      if (G.bossRef) {
+        const by =
+          G.bossRef.type === 'boss_leviathan'
+            ? G.bossRef.y - 34
+            : G.bossRef.y - G.bossRef.h * 0.5;
+        targetFocusX = clamp(G.bossRef.x - G.camX, 64, W - 64);
+        targetFocusY = clamp(by, 56, H - 56);
+      }
+    }
+  }
+
+  G.cameraTargetZoom = targetZoom;
+  const zoomRate = targetZoom > G.cameraZoom ? 8.0 : 9.5;
+  G.cameraZoom += (G.cameraTargetZoom - G.cameraZoom) * Math.min(1, zoomRate * dt);
+  if (Math.abs(G.cameraZoom - G.cameraTargetZoom) < 0.001) {
+    G.cameraZoom = G.cameraTargetZoom;
+  }
+
+  const focusRate = Math.min(1, 8.5 * dt);
+  G.cameraFocusX += (targetFocusX - G.cameraFocusX) * focusRate;
+  G.cameraFocusY += (targetFocusY - G.cameraFocusY) * focusRate;
+
+  const lbRate = targetLetterbox > G.letterbox ? 9.5 : 10.5;
+  G.letterbox += (targetLetterbox - G.letterbox) * Math.min(1, lbRate * dt);
+  if (Math.abs(G.letterbox - targetLetterbox) < 0.002) {
+    G.letterbox = targetLetterbox;
   }
 }
 
@@ -154,12 +225,16 @@ function executeFixedTick(callbacks) {
     } else if (G.hitstop > 0) {
       G.hitstop = Math.max(0, G.hitstop - FIXED_DT);
     } else {
-      if (callbacks.updatePlaying) callbacks.updatePlaying(simDt);
+      if (callbacks.updatePlaying) callbacks.updatePlaying(simDt, FIXED_DT);
       if (callbacks.updateEffects) callbacks.updateEffects(simDt);
     }
   } else {
     if (callbacks.handleMenus) callbacks.handleMenus(FIXED_DT);
     if (callbacks.updateEffects) callbacks.updateEffects(FIXED_DT);
+  }
+
+  if (G.state !== 'paused') {
+    updateDirectorCamera(FIXED_DT);
   }
 
   endInputFrame();

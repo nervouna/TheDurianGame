@@ -45,6 +45,12 @@ export const G = {
   shakeMag: 0,
   chromaPulse: 0,
   camX: 0,
+  camProgressX: 0,
+  cameraZoom: 1,
+  cameraTargetZoom: 1,
+  cameraFocusX: W * 0.5,
+  cameraFocusY: H * 0.5,
+  letterbox: 0,
   levelLength: 3300,
   currentBiome: 'georgetown',
   seed: null,
@@ -111,6 +117,8 @@ export const G = {
   pows: [],
   waves: [],
   bossRef: null,
+  bossIntro: null,
+  bossFinisher: null,
   endlessSpawnDone: false,
 
   save: loadSaveData()
@@ -123,6 +131,12 @@ export function resetRunClock() {
   G.shakeTime = 0;
   G.shakeMag = 0;
   G.chromaPulse = 0;
+  G.camProgressX = 0;
+  G.cameraZoom = 1;
+  G.cameraTargetZoom = 1;
+  G.cameraFocusX = W * 0.5;
+  G.cameraFocusY = H * 0.5;
+  G.letterbox = 0;
   G.bannerTimer = 0;
   G.toastTimer = 0;
 }
@@ -150,6 +164,8 @@ export function clearStageArrays() {
   G.pows = [];
   G.waves = [];
   G.bossRef = null;
+  G.bossIntro = null;
+  G.bossFinisher = null;
 }
 
 export function hasPerk(id) {

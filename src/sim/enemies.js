@@ -9,7 +9,7 @@ import {
   awardCoins
 } from './props.js';
 import { triggerExplosion, hurtPlayer } from './combat.js';
-import { updateBossAI } from './bosses.js';
+import { createBossParts, triggerBossIntro, updateBossAI } from './bosses.js';
 
 const ENEMY_STATS = {
   mars_grunt: { hp: 34, w: 22, h: 32, score: 200, coins: 4, shootCd: () => 1.6 + rng() },
@@ -20,11 +20,11 @@ const ENEMY_STATS = {
   sniper_drone: { hp: 42, w: 24, h: 20, score: 420, coins: 7, shootCd: () => 2.4 },
   ufo: { hp: 44, w: 38, h: 22, score: 350, coins: 6, shootCd: () => 1.4 + rng() },
   crab_mech: { hp: 125, w: 44, h: 40, score: 850, coins: 15, shootCd: () => 1.8 },
-  boss: { hp: 760, w: 106, h: 70, score: 10000, coins: 55, shootCd: () => 1.35 },
-  boss_naga: { hp: 920, w: 96, h: 72, score: 12500, coins: 65, shootCd: () => 1.25 },
-  boss_wafer: { hp: 1080, w: 104, h: 74, score: 15000, coins: 75, shootCd: () => 1.25 },
-  boss_leviathan: { hp: 1240, w: 118, h: 78, score: 18000, coins: 85, shootCd: () => 1.2 },
-  boss_emperor: { hp: 1550, w: 112, h: 84, score: 30000, coins: 120, shootCd: () => 1.1 }
+  boss: { hp: 760, w: 106, h: 70, score: 10000, coins: 55, shootCd: () => 0.9 },
+  boss_naga: { hp: 920, w: 96, h: 72, score: 12500, coins: 65, shootCd: () => 0.85 },
+  boss_wafer: { hp: 1080, w: 104, h: 74, score: 15000, coins: 75, shootCd: () => 0.85 },
+  boss_leviathan: { hp: 1240, w: 118, h: 78, score: 18000, coins: 85, shootCd: () => 0.8 },
+  boss_emperor: { hp: 1550, w: 112, h: 84, score: 30000, coins: 120, shootCd: () => 0.75 }
 };
 
 export function isBossType(t) {
@@ -65,13 +65,23 @@ export function spawnEnemy(def) {
     stunTimer: 0,
     seed: rng() * 10,
     phase: 0,
-    emperorMutatedAnnounced: false
+    emperorMutatedAnnounced: false,
+    parts: null,
+    telegraph: null,
+    chargeState: null,
+    attackSeq: 0,
+    dying: false,
+    finisherTriggered: false,
+    coreExposed: false
   };
-  G.enemies.push(e);
   if (isBossType(def.type)) {
+    e.parts = createBossParts(def.type, mult);
+    G.enemies.push(e);
     G.bossRef = e;
     sfx.bgm.play('boss');
-    sfx.announce('WARNING! GIANT ALIEN BOSS APPROACHING!', 0.65, 1.02);
+    triggerBossIntro(e);
+  } else {
+    G.enemies.push(e);
   }
 }
 
@@ -292,16 +302,34 @@ export function updateEnemies(dt) {
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
     if (e.hp <= 0) {
+      if (G.bossFinisher && G.bossFinisher.boss === e) {
+        if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+        continue;
+      }
       G.enemies.splice(i, 1);
       continue;
     }
 
     if (e.hitFlash > 0) e.hitFlash -= dt;
+    if (Array.isArray(e.parts)) {
+      for (const pt of e.parts) {
+        if (pt.hitFlash > 0) pt.hitFlash = Math.max(0, pt.hitFlash - dt);
+      }
+    }
     if (e.poisonTimer > 0) e.poisonTimer -= dt;
     if (e.stunTimer > 0) e.stunTimer -= dt;
 
     if (e.freezeTimer > 0) {
       e.freezeTimer -= dt;
+      continue;
+    }
+
+    if (G.bossIntro && G.bossIntro.timer > 0) {
+      if (isBossType(e.type)) {
+        const dx = G.hero.x - e.x;
+        e.facing = dx >= 0 ? 1 : -1;
+        updateBossAI(e, dt, 1.0);
+      }
       continue;
     }
 

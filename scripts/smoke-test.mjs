@@ -122,7 +122,8 @@ const {
   createVehicleAnimState,
   updateVehicleAnim
 } = await import('../src/render/animation.js');
-const { hurtPlayer, triggerExplosion, triggerThermobaricCombo } = await import('../src/sim/combat.js');
+const { damageEnemy, hurtPlayer, triggerExplosion, triggerThermobaricCombo } = await import('../src/sim/combat.js');
+const { renderScene, renderUI } = await import('../src/render/renderer.js');
 const {
   createStreetProp,
   getPropDamageState,
@@ -673,7 +674,7 @@ api.stepFrames(40);
 assert(G.chromaPulse === 0, `Expected thermobaric chromaPulse to decay to 0, got ${G.chromaPulse}`);
 assert(G.shockwaves.length === 0, `Expected thermobaric shockwaves to decay to 0, got ${G.shockwaves.length}`);
 
-// 12b. Boss Explosion Shockwave + Chroma Pulse Trigger & Decay (even after transitioning to stage_clear)
+// 12b. Boss Finisher Slow-Mo + Shockwave + Chroma Pulse Trigger & Decay (even after transitioning to stage_clear)
 api.jumpToBoss(3, 'ah_keong', 1);
 assert(G.bossRef && G.bossRef.type === 'boss_leviathan', 'Expected Mission 4 Boss Leviathan');
 G.bossRef.hp = 1;
@@ -682,17 +683,27 @@ tapKey('Digit2');
 api.setInputState({ justPressed: { KeyJ: true } });
 api.stepFrames(1);
 api.clearInputState();
-for (let f = 0; f < 12 && G.state === 'playing'; f++) {
+api.stepFrames(12);
+assert(G.bossFinisher && G.bossFinisher.timer > 0, 'Expected boss kill to trigger G.bossFinisher');
+assert(G.timeScale < 0.5, `Expected slow-mo G.timeScale < 0.5 during boss finisher, got ${G.timeScale}`);
+assert(G.cameraZoom > 1.05, `Expected zoomed G.cameraZoom > 1.05 during boss finisher, got ${G.cameraZoom}`);
+assert(G.letterbox > 0.2, `Expected letterbox > 0.2 during boss finisher, got ${G.letterbox}`);
+
+for (let f = 0; f < 140 && G.state === 'playing'; f++) {
   api.stepFrames(1);
 }
-assert(G.state === 'stage_clear', `Expected boss kill to enter stage_clear, got ${G.state}`);
+assert(G.state === 'stage_clear', `Expected boss kill finisher to enter stage_clear, got ${G.state}`);
+assert(G.timeScale === 1, `Expected G.timeScale restored to 1 after finisher, got ${G.timeScale}`);
+assert(G.bossFinisher === null, 'Expected G.bossFinisher cleared after completion');
 assert(G.chromaPulse > 0.5, `Expected boss explosion chromaPulse > 0.5, got ${G.chromaPulse}`);
 assert(G.shockwaves.length >= 1, `Expected boss explosion shockwave, got ${G.shockwaves.length}`);
 assertValidShockwavePack(collectFrameShockwaves(G), 'boss-victory');
 
-api.stepFrames(45);
+api.stepFrames(60);
 assert(G.chromaPulse === 0, `Expected boss chromaPulse to decay to 0 in stage_clear, got ${G.chromaPulse}`);
 assert(G.shockwaves.length === 0, `Expected boss shockwaves to decay to 0 in stage_clear, got ${G.shockwaves.length}`);
+assert(G.cameraZoom === 1, `Expected cameraZoom settled back to 1 in stage_clear, got ${G.cameraZoom}`);
+assert(G.letterbox === 0, `Expected letterbox settled back to 0 in stage_clear, got ${G.letterbox}`);
 
 // 12c. Vehicle Eject Detonation Shockwave + Chroma Pulse Trigger & Decay
 api.jumpToVehicleCombat(0, 'ah_keong');
@@ -2880,7 +2891,270 @@ function createMockAudioContext(sampleRate = 44100) {
     }
   }
 
+  // 18. Milestone 5.1: Director Camera, Comic-Slash Boss Intros, Breakable Boss Parts, Telegraphs & Slow-Mo Finishers
+  {
+    // 18a. Director Camera look-ahead + unzoomed HUD vs zoomed scene transform
+    api.setSeed(2026);
+    api.loadMission(0, 'ah_keong');
+    api.setHeroX(600);
+    api.setInputState({ keys: { KeyD: true } });
+    api.stepFrames(24);
+    api.clearInputState();
+    const camFacingRight = G.camX;
+    api.setInputState({ keys: { KeyA: true } });
+    api.stepFrames(2);
+    api.clearInputState();
+    api.stepFrames(20);
+    const camFacingLeft = G.camX;
+    assert(
+      camFacingLeft < camFacingRight,
+      `Expected camera look-ahead shift when facing left vs right (${camFacingLeft} < ${camFacingRight})`
+    );
+
+    const makeSpyCtx = () => {
+      const scales = [];
+      const base = makeMockCanvas(1024, 576).getContext('2d');
+      return {
+        ...base,
+        canvas: { width: 1024, height: 576 },
+        scales,
+        scale(sx, sy) {
+          scales.push([sx, sy]);
+        }
+      };
+    };
+    G.cameraZoom = 1.24;
+    G.cameraFocusX = 340;
+    G.cameraFocusY = 120;
+    const sceneSpy = makeSpyCtx();
+    const uiSpy = makeSpyCtx();
+    renderScene(sceneSpy, 1024, 576);
+    renderUI(uiSpy, 1024, 576);
+    assert(
+      sceneSpy.scales.some(([sx, sy]) => Math.abs(sx - 1.24) < 1e-4 && Math.abs(sy - 1.24) < 1e-4),
+      `Expected renderScene to apply G.cameraZoom (1.24), got scales=${JSON.stringify(sceneSpy.scales)}`
+    );
+    assert(
+      uiSpy.scales.every(([sx, sy]) => Math.abs(sx - 2) < 1e-4 && Math.abs(sy - 2) < 1e-4),
+      `Expected renderUI to remain unzoomed at 2x display scale, got scales=${JSON.stringify(uiSpy.scales)}`
+    );
+
+    // 18b. Comic-Slash Boss Intro lifecycle across all 5 bosses, Endless, and Boss Rush
+    for (let m = 0; m < 5; m++) {
+      const introStart = api.jumpToBoss(m, 'ah_keong', 1);
+      assert(
+        introStart.bossIntro &&
+          introStart.bossIntro.bossType === bossTypes[m] &&
+          introStart.bossIntro.maxTimer === 2.0 &&
+          introStart.bossIntro.timer > 1.5,
+        `Mission ${m + 1} bossIntro not initialized properly: ${JSON.stringify(introStart.bossIntro)}`
+      );
+      api.stepFrames(24);
+      const introPeak = api.getSnapshot();
+      assert(introPeak.letterbox > 0.6, `Expected letterbox > 0.6 during bossIntro, got ${introPeak.letterbox}`);
+      assert(introPeak.cameraZoom > 1.05, `Expected cameraZoom > 1.05 during bossIntro, got ${introPeak.cameraZoom}`);
+
+      api.stepFrames(110);
+      const introDone = api.getSnapshot();
+      assert(introDone.bossIntro === null, `Mission ${m + 1} bossIntro did not finish after 2.0s`);
+      assert(introDone.cameraZoom < 1.05 && introDone.letterbox < 0.2, 'Expected cameraZoom/letterbox to ease back after intro');
+    }
+
+    api.startEndless(5);
+    api.stepFrames(4);
+    assert(api.getSnapshot().bossIntro !== null, 'Expected Endless Wave 5 boss spawn to trigger bossIntro');
+
+    api.startBossRush(2);
+    api.stepFrames(4);
+    assert(
+      api.getSnapshot().bossIntro?.bossType === 'boss_wafer',
+      'Expected Boss Rush stage 3 to trigger bossIntro for boss_wafer'
+    );
+
+    // 18c. Breakable sub-components on all 5 bosses + part-break rewards + boss weakening effects
+    for (let m = 0; m < 5; m++) {
+      api.setSeed(700 + m);
+      api.jumpToBoss(m, 'ah_keong', 2);
+      const b = G.bossRef;
+      assert(b && Array.isArray(b.parts) && b.parts.length >= 1, `Boss ${bossTypes[m]} missing breakable parts`);
+
+      const firstPart = b.parts[0];
+      assert(
+        firstPart.hp === firstPart.maxHp && firstPart.broken === false,
+        `Boss ${bossTypes[m]} part ${firstPart.id} invalid initial state`
+      );
+      const coinsBefore = G.coins;
+      const pickupsBefore = G.pickups.length;
+      G.popups.length = 0;
+
+      let safety = 0;
+      while (!firstPart.broken && safety++ < 25) {
+        G.friendlyProjectiles.push({
+          x: b.x + firstPart.ox - 2,
+          y: b.y + firstPart.oy,
+          vx: 180,
+          vy: 0,
+          r: 5,
+          dmg: 45,
+          color: '#fde047',
+          life: 0.4
+        });
+        api.stepFrames(1);
+      }
+      assert(firstPart.broken === true && firstPart.hp === 0, `Boss ${bossTypes[m]} part ${firstPart.id} failed to break`);
+      assert(G.coins > coinsBefore, `Boss ${bossTypes[m]} part break did not award bonus coins`);
+      assert(G.pickups.length > pickupsBefore, `Boss ${bossTypes[m]} part break did not spawn pickup drop`);
+      assert(
+        G.popups.some((pp) => pp.text.includes('PART BREAK!')),
+        `Boss ${bossTypes[m]} part break missing PART BREAK! popup`
+      );
+      assert(G.chromaPulse > 0, `Boss ${bossTypes[m]} part break did not trigger chromaPulse`);
+    }
+
+    // Specific boss part-break mechanics verification:
+    // (1) Kraken: breaking both cannons weakens spread volley bullet count
+    api.setSeed(801);
+    api.jumpToBoss(0, 'ah_keong', 2);
+    const kraken = G.bossRef;
+    kraken.hp = kraken.maxHp;
+    kraken.telegraph = null;
+    kraken.attackSeq = 0;
+    kraken.shootTimer = 0;
+    for (let f = 0; f < 70 && G.bullets.length === 0; f++) api.stepFrames(1);
+    const intactKrakenBullets = G.bullets.length;
+    G.bullets.length = 0;
+    for (const pt of kraken.parts) {
+      damageEnemy(kraken, 220, 1, false, { hitX: kraken.x + pt.ox, hitY: kraken.y + pt.oy, hitRadius: 10 });
+    }
+    assert(kraken.hp > 0 && kraken.parts.every((p) => p.broken), 'Expected all Kraken cannons broken while Kraken alive');
+    kraken.telegraph = null;
+    kraken.attackSeq = 0;
+    kraken.shootTimer = 0;
+    for (let f = 0; f < 70 && G.bullets.length === 0; f++) api.stepFrames(1);
+    const brokenKrakenBullets = G.bullets.length;
+    assert(
+      brokenKrakenBullets >= 1 && brokenKrakenBullets < intactKrakenBullets,
+      `Expected Kraken broken cannons to weaken spread volley (1 <= ${brokenKrakenBullets} < ${intactKrakenBullets})`
+    );
+
+    // (2) Naga: breaking jade_horn interrupts active telegraph
+    api.setSeed(802);
+    api.jumpToBoss(1, 'ah_keong', 2);
+    const naga = G.bossRef;
+    naga.hp = naga.maxHp;
+    naga.shootTimer = 0;
+    for (let f = 0; f < 10 && !naga.telegraph; f++) api.stepFrames(1);
+    assert(naga.telegraph !== null, 'Expected Naga to enter telegraph state');
+    const horn = naga.parts[0];
+    damageEnemy(naga, 320, 1, false, { hitX: naga.x + horn.ox, hitY: naga.y + horn.oy, hitRadius: 10 });
+    assert(naga.hp > 0 && horn.broken === true && naga.telegraph === null, 'Expected breaking Naga jade_horn to interrupt telegraph');
+
+    // (3) Wafer: breaking pods shrinks beamCount
+    api.setSeed(803);
+    api.jumpToBoss(2, 'ah_keong', 2);
+    const wafer = G.bossRef;
+    wafer.hp = wafer.maxHp;
+    wafer.attackSeq = 0;
+    wafer.shootTimer = 0;
+    for (let f = 0; f < 10 && !wafer.telegraph; f++) api.stepFrames(1);
+    const intactBeams = wafer.telegraph?.beamCount || 0;
+    assert(intactBeams === 3, `Expected Wafer 3 laser beams with intact pods, got ${intactBeams}`);
+    for (const pt of wafer.parts) {
+      damageEnemy(wafer, 260, 1, false, { hitX: wafer.x + pt.ox, hitY: wafer.y + pt.oy, hitRadius: 10 });
+    }
+    assert(wafer.hp > 0 && wafer.parts.every((p) => p.broken), 'Expected all Wafer pods broken while Wafer alive');
+    wafer.telegraph = null;
+    wafer.attackSeq = 0;
+    wafer.shootTimer = 0;
+    for (let f = 0; f < 10 && !wafer.telegraph; f++) api.stepFrames(1);
+    const brokenBeams = wafer.telegraph?.beamCount || 0;
+    assert(brokenBeams === 1, `Expected Wafer 1 laser beam after breaking pods, got ${brokenBeams}`);
+
+    // (4) Leviathan: breaking mortar_deck disables mortar volleys
+    api.setSeed(804);
+    api.jumpToBoss(3, 'ah_keong', 2);
+    const lev = G.bossRef;
+    lev.hp = lev.maxHp;
+    const mortarDeck = lev.parts[0];
+    damageEnemy(lev, 360, 1, false, { hitX: lev.x + mortarDeck.ox, hitY: lev.y + mortarDeck.oy, hitRadius: 12 });
+    assert(lev.hp > 0 && mortarDeck.broken === true, 'Expected Leviathan mortar_deck broken');
+    G.enemyMortars.length = 0;
+    for (let f = 0; f < 130; f++) {
+      api.stepFrames(1);
+      assert(lev.telegraph?.kind !== 'mortar_reticle', 'Leviathan must not telegraph mortar_reticle after mortar_deck breaks');
+    }
+    assert(G.enemyMortars.length === 0, `Expected 0 enemy mortars after mortar_deck break, got ${G.enemyMortars.length}`);
+
+    // (5) Emperor Zorgon: breaking both pauldrons exposes weak core (+25% damage taken)
+    api.setSeed(805);
+    api.jumpToBoss(4, 'ah_keong', 2);
+    const emp = G.bossRef;
+    emp.hp = emp.maxHp;
+    const hpBefore = emp.hp;
+    damageEnemy(emp, 40, 1, true);
+    const intactDmgTaken = hpBefore - emp.hp;
+    assert(intactDmgTaken === 40, `Expected 40 base damage on Emperor before part break, got ${intactDmgTaken}`);
+    for (const pt of emp.parts) {
+      damageEnemy(emp, 320, 1, false, { hitX: emp.x + pt.ox, hitY: emp.y + pt.oy, hitRadius: 10 });
+    }
+    assert(emp.hp > 0 && emp.coreExposed === true, 'Expected Emperor coreExposed === true after breaking both pauldrons');
+    const hpBeforeExposed = emp.hp;
+    damageEnemy(emp, 40, 1, true);
+    const exposedDmgTaken = hpBeforeExposed - emp.hp;
+    assert(exposedDmgTaken === 50, `Expected +25% damage (50) on exposed Emperor core, got ${exposedDmgTaken}`);
+
+    // 18d. Distinct telegraphs (laser_sweep, dive_lane, mortar_reticle) generated before heavy attacks
+    const seenTelegraphs = new Set();
+    for (let m = 0; m < 5; m++) {
+      api.setSeed(900 + m);
+      api.jumpToBoss(m, 'ah_keong', 2);
+      const b = G.bossRef;
+      for (let f = 0; f < 160 && b && b.hp > 0; f++) {
+        api.stepFrames(1);
+        if (b.telegraph) {
+          assert(
+            typeof b.telegraph.kind === 'string' &&
+              b.telegraph.timer > 0 &&
+              b.telegraph.maxTimer >= b.telegraph.timer &&
+              Number.isFinite(b.telegraph.x1) &&
+              Number.isFinite(b.telegraph.x2),
+            `Invalid telegraph object on ${b.type}: ${JSON.stringify(b.telegraph)}`
+          );
+          seenTelegraphs.add(b.telegraph.kind);
+        }
+      }
+    }
+    for (const expectedKind of ['laser_sweep', 'dive_lane', 'mortar_reticle']) {
+      assert(seenTelegraphs.has(expectedKind), `Expected telegraph kind ${expectedKind} across boss encounters`);
+    }
+
+    // 18e. Slow-Mo Finisher -> Victory (Mission 5) & Boss Rush Shop transitions with clean timeScale === 1
+    api.setSeed(999);
+    api.jumpToBoss(4, 'ah_keong', 2);
+    G.bossRef.hp = 1;
+    damageEnemy(G.bossRef, 50, 1, true);
+    assert(G.bossFinisher !== null && G.timeScale < 0.5, 'Expected Final Boss kill to enter slow-mo finisher');
+    api.stepFrames(15);
+    assert(G.cameraZoom > 1.05 && G.bossFinisher.explosionTick >= 1, 'Expected zoomed staggered explosions during finisher');
+    for (let f = 0; f < 130 && G.state === 'playing'; f++) {
+      api.stepFrames(1);
+    }
+    assert(G.state === 'victory', `Expected Mission 5 finisher to transition to victory, got ${G.state}`);
+    assert(G.timeScale === 1 && G.bossFinisher === null, 'Expected clean timeScale === 1 after Mission 5 finisher');
+
+    api.startBossRush(0);
+    api.stepFrames(4);
+    G.bossIntro = null;
+    G.bossRef.hp = 1;
+    damageEnemy(G.bossRef, 50, 1, true);
+    for (let f = 0; f < 130 && G.state === 'playing'; f++) {
+      api.stepFrames(1);
+    }
+    assert(G.state === 'shop', `Expected Boss Rush stage 1 finisher to transition to shop, got ${G.state}`);
+    assert(G.timeScale === 1 && G.bossFinisher === null, 'Expected clean timeScale === 1 after Boss Rush finisher');
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}) & ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}) verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs & slow-mo finishers verified.`
   );
 }
