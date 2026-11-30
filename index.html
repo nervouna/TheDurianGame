@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>榴莲弹头：保卫槟城 v1.1 | DURIAN SLUG: PENANG LIBERATION</title>
-  <meta name="description" content="32-Bit SNK Metal Slug-inspired 2D arcade run-and-gun & roguelite set in Penang! Swing 6 Durians, trigger chemical explosions, and ride armed Trishaw Slugs!" />
+  <title>榴莲弹头：保卫槟城 v2.0 | DURIAN SLUG: PENANG LIBERATION</title>
+  <meta name="description" content="Zero-dependency HTML5 Canvas 2D + WebGL2 + Web Audio DSP arcade run-and-gun &amp; roguelite set in Penang! Swing 6 Durians with Verlet chain physics, trigger chemical explosions, and ride armed Trishaw Slugs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://nervouna.github.io/TheDurianGame/" />
-  <meta property="og:title" content="榴莲弹头：保卫槟城 | DURIAN SLUG: PENANG LIBERATION" />
-  <meta property="og:description" content="操起铁链榴莲流星锤、驾驶武装花布三轮车与铁锅机甲，从乔治市杀穿浮罗山背外星母巢！点开网页即玩！" />
+  <meta property="og:title" content="榴莲弹头：保卫槟城 v2.0 | DURIAN SLUG: PENANG LIBERATION" />
+  <meta property="og:description" content="WebGL2 动态光影水面倒影 × Verlet 铁链榴莲流星锤 × YM2610 合成器音轨 × 武装花三轮与铁锅机甲，从乔治市杀穿浮罗山背外星母巢！点开网页即玩！" />
   <meta property="og:image" content="https://nervouna.github.io/TheDurianGame/assets/banner.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="DURIAN SLUG: PENANG LIBERATION (32-Bit Web Arcade)" />
-  <meta name="twitter:description" content="Zero-dependency HTML5 Canvas + WebAudio 32-Bit Neo-Geo Run-'n'-Gun Roguelite. Play instantly in your browser!" />
+  <meta name="twitter:title" content="DURIAN SLUG: PENANG LIBERATION v2.0 (Frontier Showcase Edition)" />
+  <meta name="twitter:description" content="Zero-dependency WebGL2 + Canvas 2D + Web Audio DSP 32-Bit Arcade Run-'n'-Gun Roguelite. Play instantly in your browser!" />
   <meta name="twitter:image" content="https://nervouna.github.io/TheDurianGame/assets/banner.jpg" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <style>
@@ -69,15 +69,16 @@
       margin-top: 10px;
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 14px;
+      gap: 6px 12px;
       justify-content: center;
       font-size: 12px;
+      line-height: 1.4;
       color: #d6cfa8;
       background: #191524;
       padding: 8px 14px;
       border-radius: 6px;
       border: 1px solid #38304c;
-      max-width: 1152px;
+      max-width: min(96vw, 1152px);
     }
     .key {
       display: inline-block;
@@ -107,11 +108,11 @@
     <span><span class="key">A/D</span>移动 <span class="key">W/S</span>瞄准/下跳</span>
     <span><span class="key">K</span>/<span class="key">Space</span>跳跃(阿南二段跳)</span>
     <span><span class="key">J</span>/<span class="key">左键</span>挥锤(<b>长按大风车弹反!</b>)</span>
-    <span class="tag-bio"><span class="key">U</span>/<span class="key">右键</span>英雄副武(毒火连环爆!)</span>
-    <span class="tag-cyan"><span class="key">F</span>驾花三轮/铁锅机甲(<b>W/鼠标360°防空扫射+弃车自爆!</b>)</span>
-    <span class="tag-heal"><span class="key">L</span>炫榴莲回血+上火狂暴</span>
-    <span class="tag-gold"><span class="key">1-6</span>/<span class="key">Q/E</span>切6款榴莲</span>
-    <span><span class="key">V</span>光影 <span class="key">M</span>音乐 <span class="key">P</span>/<span class="key">ESC</span>暂停</span>
+    <span class="tag-bio"><span class="key">U</span>/<span class="key">右键</span>副武(毒火连环爆!)</span>
+    <span class="tag-cyan"><span class="key">F</span>驾三轮/机甲(<b>360°防空+弃车自爆!</b>)</span>
+    <span class="tag-heal"><span class="key">L</span>炫榴莲回血+狂暴</span>
+    <span class="tag-gold"><span class="key">1-6</span>/<span class="key">Q/E</span>切榴莲</span>
+    <span><span class="key">V</span>光影 <span class="key">F3</span>性能 <span class="key">M</span>音乐 <span class="key">P</span>/<span class="key">ESC</span>暂停</span>
   </div>
 
   <script type="module" src="./src/game.js"></script>
