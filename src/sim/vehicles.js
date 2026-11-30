@@ -16,6 +16,14 @@ import {
   resetHeroFlail
 } from './combat.js';
 import { isBossType } from './enemies.js';
+import {
+  resetHeroAnim,
+  createVehicleAnimState,
+  updateVehicleAnim,
+  triggerVehicleMountImpulse,
+  triggerVehicleJumpImpulse,
+  triggerVehicleRecoilImpulse
+} from '../render/animation.js';
 
 export function spawnVehicleEntity(def) {
   const mechMult = hasPerk('slug_mechanic') ? 1.6 : 1.0;
@@ -38,7 +46,8 @@ export function spawnVehicleEntity(def) {
     hitFlash: 0,
     rider: null,
     ejecting: false,
-    ejectTimer: 0
+    ejectTimer: 0,
+    anim: createVehicleAnimState(def.type)
   };
 }
 
@@ -55,7 +64,14 @@ export function ejectFromVehicle(p, detonate = true) {
   p.vy = -275;
   p.onGround = false;
   p.invuln = 1.1;
+  if (p.anim) {
+    resetHeroAnim(p.anim, p.x, p.y, p.facing, p.heroId);
+    p.anim.wasOnGround = false;
+    p.anim.squashX = 0.80;
+    p.anim.squashY = 1.24;
+  }
   resetHeroFlail(p, getFlailForPlayer(p));
+  triggerVehicleMountImpulse(v);
   sfx.jump();
 
   if (detonate) {
@@ -76,6 +92,7 @@ export function tryMountOrEjectVehicle(p, mountJust) {
     if (!v.rider && !v.ejecting && v.hp > 0 && Math.hypot(v.x - p.x, v.y - p.y) < 42) {
       p.vehicle = v;
       v.rider = p;
+      triggerVehicleMountImpulse(v);
       resetHeroFlail(p, getFlailForPlayer(p));
       sfx.pickup(v.type === 'wok_mech' ? 'WOK MECH ONLINE!' : 'TRISHAW SLUG READY!');
       triggerAchievement('trishaw_rider');
@@ -128,6 +145,7 @@ export function updateMountedVehicle(p, dt, controls) {
     } else if (v.onGround) {
       v.vy = v.type === 'wok_mech' ? -320 : -250;
       v.onGround = false;
+      triggerVehicleJumpImpulse(v);
       sfx.jump();
     }
   }
@@ -162,6 +180,7 @@ export function updateMountedVehicle(p, dt, controls) {
   if (attackHeld && v.fireCd <= 0) {
     v.fireCd = v.type === 'wok_mech' ? 0.12 : 0.088;
     v.muzzleTimer = 0.065;
+    triggerVehicleRecoilImpulse(v, v.type === 'wok_mech' ? 1.15 : 0.9);
     sfx.gatling();
     if (v.type === 'trishaw_slug') {
       spawnDebris(v.x - v.facing * 6, v.y - 32, 'shell_brass', 1);
@@ -178,6 +197,7 @@ export function updateMountedVehicle(p, dt, controls) {
         life: 1.05
       });
     } else {
+      spawnParticles(muzzleX - cosA * 10, muzzleY - sinA * 10, 2, ['#ffbe0b', '#fb5607', '#fff3b0'], 30, 95, 130, 2);
       const jitter = (rng() - 0.5) * 0.14;
       const shotA = v.aimAngle + jitter;
       G.friendlyProjectiles.push({
@@ -208,6 +228,8 @@ export function updateMountedVehicle(p, dt, controls) {
 
   if (subJust && v.mortarCd <= 0) {
     v.mortarCd = 0.82;
+    triggerVehicleRecoilImpulse(v, 1.5);
+    spawnParticles(v.x - v.facing * 8, v.y - 38, 5, ['#adb5bd', '#ffbe0b', '#ffffff'], 25, 95, -40, 2);
     sfx.mortarLaunch();
     const isAntiAir = sinA < -0.35;
     G.bombs.push({
@@ -239,6 +261,7 @@ export function updateVehicles(dt) {
   for (let i = G.vehicles.length - 1; i >= 0; i--) {
     const v = G.vehicles[i];
     if (v.hitFlash > 0) v.hitFlash -= dt;
+    updateVehicleAnim(v, dt);
     if (v.ejecting) {
       v.x += v.vx * dt;
       v.ejectTimer -= dt;

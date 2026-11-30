@@ -4,6 +4,7 @@ import { FIXED_DT, stepFixed, resetLoop, getTelemetry } from './loop.js';
 import { HEROES } from '../progression.js';
 import { checkBossPhaseTransition } from '../sim/bosses.js';
 import { tryMountOrEjectVehicle } from '../sim/vehicles.js';
+import { resetHeroAnim } from '../render/animation.js';
 import {
   OFFSCREEN_WIDTH,
   OFFSCREEN_HEIGHT,
@@ -119,6 +120,9 @@ export function createInspectionBridge(loopCallbacks) {
     if (G.hero) {
       G.hero.x = x;
       G.camX = Math.max(0, Math.min(G.levelLength - W, x - 180));
+      if (G.hero.anim && Math.abs(x - G.hero.anim.lastX) > 40) {
+        resetHeroAnim(G.hero.anim, x, G.hero.y, G.hero.facing || 1, G.hero.heroId);
+      }
     }
   }
 

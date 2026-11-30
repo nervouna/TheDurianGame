@@ -15,6 +15,7 @@ import {
   renderPenangGroundAndForeground
 } from './art_penang.js';
 import { hdAssets } from './assets.js';
+import { GROUND_Y } from './world.js';
 
 export function pxRect(ctx, x, y, w, h, color) {
   ctx.fillStyle = color;
@@ -636,20 +637,202 @@ export function getArtCache() {
 // DYNAMIC ARTICULATED RENDERERS (HEROES, VEHICLES, ENEMIES, BOSSES, SHOP)
 // ============================================================================
 
+const HERO_RIBBON_STYLES = {
+  ah_keong: { base: '#d62828', hi: '#ff595e', sh: '#9b2226', backOff: 4, yOff: -40, forked: true },
+  mei_ling: { base: '#f59e0b', hi: '#ffd166', sh: '#b45309', backOff: 7, yOff: -41, forked: true },
+  anand: { base: '#ff9f1c', hi: '#fde047', sh: '#c2410c', backOff: 4, yOff: -34, forked: false }
+};
+
+const HERO_LEG_PROFILES = {
+  ah_keong: { hipCutPx: 64, skin: '#e09f6d', skinDk: '#ba7a4c', cuff: '#1d3557', shoe: '#2a9d8f', hipY: -16 },
+  mei_ling: { hipCutPx: 70, skin: '#f2c6a0', skinDk: '#d49a6a', cuff: '#25293e', shoe: '#6f4518', hipY: -13 },
+  anand: { hipCutPx: 74, skin: '#9c5a34', skinDk: '#6f3b1e', cuff: '#1d4ed8', shoe: '#b07d4f', hipY: -11 }
+};
+
+function drawContactShadow(ctx, x, y, baseW, airHeight) {
+  const scale = Math.max(0.36, 1 - airHeight / 145);
+  const alpha = Math.max(0.18, 0.54 * scale);
+  const w = Math.max(6, Math.round(baseW * scale));
+  const h = Math.max(2, Math.round(4 * scale));
+  pxRect(ctx, x - w * 0.5, y - h * 0.5, w, h, `rgba(0, 0, 0, ${alpha.toFixed(2)})`);
+  pxRect(
+    ctx,
+    x - w * 0.34,
+    y - 1,
+    w * 0.68,
+    Math.max(1, h - 2),
+    `rgba(0, 0, 0, ${(alpha * 0.55).toFixed(2)})`
+  );
+}
+
+function resolveHeroDrawParams(p, time, isAttacking) {
+  const anim = p.anim || null;
+  const facing = (p.facing || 1) >= 0 ? 1 : -1;
+  const moving = Math.abs(p.vx || 0) > 8;
+  const pose = anim
+    ? anim.pose
+    : p.eatAnim > 0
+    ? 'eat'
+    : isAttacking
+    ? 'attack'
+    : !p.onGround && !p.isPreview
+    ? (p.vy || 0) <= 0
+      ? 'jump_rise'
+      : 'jump_fall'
+    : moving
+    ? 'run'
+    : 'idle';
+
+  const squashX = anim ? anim.squashX : p.eatAnim > 0 ? 1.12 : 1;
+  const squashY = anim ? anim.squashY : p.eatAnim > 0 ? 0.94 : 1;
+  const stridePhase = anim ? anim.stridePhase : time * 16;
+  const bob = anim
+    ? anim.bobOffset
+    : pose === 'run'
+    ? Math.abs(Math.sin(stridePhase)) * 3.0
+    : Math.sin(time * 4.2) * 0.8;
+  const lean = anim ? anim.leanAngle : isAttacking ? 0.14 : pose === 'run' ? 0.1 : 0;
+  const hurtFlash = anim ? anim.hurtFlash : 0;
+  const airHeight = p.onGround || p.isPreview ? 0 : Math.max(0, Math.min(110, GROUND_Y - p.y));
+
+  return { facing, pose, squashX, squashY, stridePhase, bob, lean, hurtFlash, airHeight };
+}
+
+function getLocalRibbonPoints(p, heroId, time, params) {
+  const style = HERO_RIBBON_STYLES[heroId] || HERO_RIBBON_STYLES.ah_keong;
+  const anim = p.anim;
+  if (anim && Array.isArray(anim.ribbonNodes) && anim.ribbonNodes.length >= 2) {
+    const n0 = anim.ribbonNodes[0];
+    if (
+      Number.isFinite(n0.x) &&
+      Number.isFinite(n0.y) &&
+      Math.hypot(n0.x - p.x, n0.y - p.y) <= 48
+    ) {
+      return anim.ribbonNodes.map((n) => ({ x: n.x - p.x, y: n.y - p.y }));
+    }
+  }
+
+  const pts = [];
+  const dir = params.facing;
+  const speedBias = Math.min(1, Math.abs(p.vx || 0) / 140);
+  const startX = -dir * style.backOff;
+  const startY = (style.yOff - params.bob) * params.squashY;
+  for (let i = 0; i < 5; i++) {
+    const wave = Math.sin(time * (10 + speedBias * 5) - i * 1.15) * (1.2 + i * 0.55);
+    pts.push({
+      x: startX - dir * i * (3.2 + speedBias * 0.6),
+      y: startY + i * (0.9 - speedBias * 0.55) + wave
+    });
+  }
+  return pts;
+}
+
+function drawHeroRibbon(ctx, p, heroId, time, params) {
+  const style = HERO_RIBBON_STYLES[heroId] || HERO_RIBBON_STYLES.ah_keong;
+  const pts = getLocalRibbonPoints(p, heroId, time, params);
+  if (pts.length < 2) return;
+
+  const samples = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    samples.push({ x: a.x, y: a.y, seg: i });
+    samples.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, seg: i });
+  }
+  samples.push({ x: pts[pts.length - 1].x, y: pts[pts.length - 1].y, seg: pts.length - 1 });
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const w = i < 4 ? 3 : i < 7 ? 2 : 1;
+    pxRect(ctx, s.x - 1, s.y - 1, w + 2, w + 2, '#140f1d');
+  }
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const w = i < 4 ? 3 : i < 7 ? 2 : 1;
+    const col = i >= samples.length - 2 ? style.sh : style.base;
+    pxRect(ctx, s.x, s.y, w, w, col);
+    if (i < samples.length - 2) {
+      pxRect(ctx, s.x, s.y, w, 1, style.hi);
+    }
+  }
+
+  if (style.forked && pts.length >= 3) {
+    const p1 = pts[1];
+    const p2 = pts[2];
+    const fx = p2.x - params.facing * 2;
+    const fy = p2.y + 3;
+    pxRect(ctx, p1.x - 1, p1.y + 1, 4, 3, '#140f1d');
+    pxRect(ctx, fx - 1, fy - 1, 4, 3, '#140f1d');
+    pxRect(ctx, p1.x, p1.y + 2, 2, 1, style.sh);
+    pxRect(ctx, fx, fy, 2, 1, style.base);
+  }
+}
+
+function drawArticulatedHeroLeg(ctx, hipX, hipY, footX, footY, prof, isBack) {
+  const kneeX = (hipX + footX) * 0.5 + 2.2;
+  const kneeY = (hipY + footY) * 0.5 - 0.5;
+  const skinCol = isBack ? prof.skinDk : prof.skin;
+  const thighW = 5;
+  const calfW = 4;
+
+  pxRect(ctx, Math.min(hipX, kneeX) - 2, hipY - 1, Math.abs(kneeX - hipX) + thighW + 1, 6, '#140f1d');
+  pxRect(ctx, Math.min(hipX, kneeX) - 1, hipY, Math.abs(kneeX - hipX) + thighW - 1, 4, prof.cuff);
+
+  const shinTop = Math.min(kneeY, footY - 3);
+  const shinH = Math.max(4, Math.abs(footY - 2 - kneeY) + 3);
+  pxRect(ctx, kneeX - 2, shinTop - 1, calfW + 2, shinH + 1, '#140f1d');
+  pxRect(ctx, kneeX - 1, shinTop, calfW, shinH, skinCol);
+
+  pxRect(ctx, footX - 2, footY - 3, 8, 4, '#140f1d');
+  pxRect(ctx, footX - 1, footY - 2, 6, 2, prof.shoe);
+}
+
+function drawHeroPoseLegPair(ctx, prof, pose, stridePhase, moving) {
+  let backFootX = -4;
+  let backFootY = 0;
+  let frontFootX = 4;
+  let frontFootY = 0;
+
+  if (pose === 'run' || ((pose === 'attack' || pose === 'spin') && moving)) {
+    const stride = Math.sin(stridePhase) * 6.5;
+    const liftB = Math.max(0, -Math.cos(stridePhase)) * 4.5;
+    const liftF = Math.max(0, Math.cos(stridePhase)) * 4.5;
+    backFootX = -3 - stride;
+    backFootY = -liftB;
+    frontFootX = 3 + stride;
+    frontFootY = -liftF;
+  } else if (pose === 'jump_rise') {
+    backFootX = -5;
+    backFootY = -1;
+    frontFootX = 5;
+    frontFootY = -6;
+  } else if (pose === 'jump_fall') {
+    backFootX = -5;
+    backFootY = -4;
+    frontFootX = 5;
+    frontFootY = -1;
+  }
+
+  drawArticulatedHeroLeg(ctx, -3, prof.hipY, backFootX, backFootY, prof, true);
+  drawArticulatedHeroLeg(ctx, 2, prof.hipY, frontFootX, frontFootY, prof, false);
+}
+
 export function drawHero(ctx, p, time, isAttacking = false) {
   const heroId = p.heroId || 'ah_keong';
   const hdSpr = hdAssets.sprites[`hero_${heroId}`];
+  const params = resolveHeroDrawParams(p, time, isAttacking);
+  const { facing, pose, squashX, squashY, stridePhase, bob, lean, hurtFlash, airHeight } = params;
+  const fat = p.overheatTimer > 0;
 
   if (hdSpr && hdSpr.normal) {
     ctx.save();
     ctx.translate(Math.round(p.x), Math.round(p.y));
 
-    if (p.invuln > 0 && Math.floor(time * 24) % 2 === 0) {
-      ctx.globalAlpha = 0.5;
+    if (p.invuln > 0 && pose !== 'hurt' && Math.floor(time * 24) % 2 === 0) {
+      ctx.globalAlpha = 0.52;
     }
 
-    // High-visibility dark ground contact shadow!
-    pxRect(ctx, -13, -2, 26, 4, 'rgba(0, 0, 0, 0.55)');
+    drawContactShadow(ctx, 0, airHeight, 26, airHeight);
 
     if (p.shield > 0) {
       ctx.strokeStyle = 'rgba(114, 239, 221, 0.85)';
@@ -658,11 +841,6 @@ export function drawHero(ctx, p, time, isAttacking = false) {
       ctx.arc(0, -24, 25 + Math.sin(time * 10) * 1.5, 0, Math.PI * 2);
       ctx.stroke();
     }
-
-    const fat = p.overheatTimer > 0;
-    const moving = Math.abs(p.vx || 0) > 8 && p.onGround;
-    const hop = moving ? Math.abs(Math.sin(time * 17)) * 3.5 : Math.sin(time * 4) * 0.8;
-    const tilt = isAttacking ? 0.09 : moving ? Math.sin(time * 17) * 0.06 : 0;
 
     if (fat) {
       ctx.fillStyle =
@@ -676,20 +854,62 @@ export function drawHero(ctx, p, time, isAttacking = false) {
       ctx.fill();
     }
 
-    ctx.save();
-    ctx.scale(p.facing || 1, 1);
-    ctx.translate(isAttacking ? 2.5 : 0, -hop);
-    ctx.rotate(tilt);
-    if (fat) ctx.scale(1.24, 1.08);
-    else if (p.eatAnim > 0) ctx.scale(1.12, 0.94);
+    drawHeroRibbon(ctx, p, heroId, time, params);
 
-    const img = hdSpr.normal;
+    const chompX = pose === 'eat' ? 1 + Math.sin(time * 28) * 0.06 : 1;
+    const chompY = pose === 'eat' ? 1 - Math.sin(time * 28) * 0.05 : 1;
+    const hop = pose === 'eat' ? Math.abs(Math.sin(time * 26)) * 1.8 : bob;
+    const hurtShake = pose === 'hurt' ? Math.sin(time * 65) * 1.5 : 0;
+    const lungeX = pose === 'attack' ? 3.5 : pose === 'spin' ? Math.sin(time * 24) * 1.5 : pose === 'hurt' ? -3 : 0;
+    const tilt = lean + (pose === 'hurt' ? -0.14 : 0);
+
+    ctx.save();
+    ctx.translate(Math.round(lungeX * facing + hurtShake), Math.round(-hop));
+    ctx.scale(facing * squashX * (fat ? 1.22 : 1) * chompX, squashY * (fat ? 1.07 : 1) * chompY);
+    ctx.rotate(tilt);
+
+    const img = pose === 'hurt' && hurtFlash > 0.14 && hdSpr.flash ? hdSpr.flash : hdSpr.normal;
     const dw = img.width * 0.5;
     const dh = img.height * 0.5;
-    ctx.drawImage(img, -dw * 0.5, -dh + 1, dw, dh);
+    const moving = Math.abs(p.vx || 0) > 12;
+    const useArticulatedLegs =
+      pose === 'run' ||
+      pose === 'jump_rise' ||
+      pose === 'jump_fall' ||
+      ((pose === 'attack' || pose === 'spin') && moving);
+
+    if (useArticulatedLegs) {
+      const prof = HERO_LEG_PROFILES[heroId] || HERO_LEG_PROFILES.ah_keong;
+      const cutH = Math.min(prof.hipCutPx, img.height);
+      drawHeroPoseLegPair(ctx, prof, pose, stridePhase, moving);
+      ctx.drawImage(
+        img,
+        0,
+        0,
+        img.width,
+        cutH,
+        -dw * 0.5,
+        -dh + 1,
+        dw,
+        cutH * 0.5
+      );
+    } else {
+      ctx.drawImage(img, -dw * 0.5, -dh + 1, dw, dh);
+    }
+
+    if (pose === 'eat') {
+      const puff = Math.round(Math.sin(time * 30) * 2);
+      pxRect(ctx, 10, -34 + puff, 3, 3, '#fde047');
+      pxRect(ctx, 13, -31 - puff, 2, 2, '#a3e635');
+    } else if (pose === 'attack' || pose === 'spin') {
+      pxRect(ctx, -16, -34, 6, 2, 'rgba(255, 234, 140, 0.72)');
+      pxRect(ctx, -18, -28, 7, 2, 'rgba(255, 190, 11, 0.58)');
+    } else if (pose === 'hurt') {
+      pxRect(ctx, -12, -32, 4, 4, 'rgba(255, 77, 109, 0.75)');
+    }
+
     ctx.restore();
 
-    // Unmistakable Overhead Arcade Player Locator Tag (1P / 2P) during gameplay!
     if (!p.isPreview) {
       const tagY = -54 - Math.round(Math.sin(time * 7) * 1.5);
       const tagCol = p.playerIndex === 1 ? '#72efdd' : '#ffd166';
@@ -709,11 +929,12 @@ export function drawHero(ctx, p, time, isAttacking = false) {
   ctx.save();
   ctx.translate(Math.round(p.x), Math.round(p.y));
 
-  if (p.invuln > 0 && Math.floor(time * 24) % 2 === 0) {
+  if (p.invuln > 0 && pose !== 'hurt' && Math.floor(time * 24) % 2 === 0) {
     ctx.globalAlpha = 0.45;
   }
 
-  // Peranakan Shield Barrier Bubble!
+  drawContactShadow(ctx, 0, airHeight, 22, airHeight);
+
   if (p.shield > 0) {
     ctx.strokeStyle = 'rgba(114, 239, 221, 0.75)';
     ctx.lineWidth = 1.5;
@@ -722,18 +943,18 @@ export function drawHero(ctx, p, time, isAttacking = false) {
     ctx.stroke();
   }
 
-  const fat = p.overheatTimer > 0;
+  drawHeroRibbon(ctx, p, heroId, time, params);
+
   ctx.save();
-  ctx.scale(p.facing, 1);
+  const lungeX = pose === 'attack' ? 3 : pose === 'hurt' ? -2.5 : 0;
+  ctx.translate(Math.round(lungeX * facing), 0);
+  ctx.scale(facing * squashX, squashY);
+  ctx.rotate(lean + (pose === 'hurt' ? -0.14 : 0));
 
-  pxRect(ctx, -11, -2, 22, 4, 'rgba(0,0,0,0.42)');
-
-  const moving = Math.abs(p.vx) > 8 && p.onGround;
-  const phase = time * 18;
-  const stride = moving ? Math.sin(phase) * 6 : 0;
-  const liftL = moving ? Math.max(0, -Math.cos(phase) * 4) : 0;
-  const liftR = moving ? Math.max(0, Math.cos(phase) * 4) : 0;
-  const bob = moving ? Math.abs(Math.cos(phase)) * 2 : Math.sin(time * 4) * 0.6;
+  const moving = Math.abs(p.vx || 0) > 8 && p.onGround;
+  const stride = moving ? Math.sin(stridePhase) * 6 : pose === 'jump_rise' ? 4 : 0;
+  const liftL = moving ? Math.max(0, -Math.cos(stridePhase) * 4) : pose === 'jump_fall' ? 3 : 0;
+  const liftR = moving ? Math.max(0, Math.cos(stridePhase) * 4) : pose === 'jump_rise' ? 5 : 0;
 
   if (fat) {
     const f = Math.sin(time * 28) * 2;
@@ -767,24 +988,19 @@ export function drawHero(ctx, p, time, isAttacking = false) {
 
   pxRect(ctx, tx - 1, ty - 1, tw + 2, 19, '#140f1d');
 
-  // Outfit by Hero!
   if (heroId === 'mei_ling') {
-    // Crimson Hawker Chef Tunic & Gold Apron!
     pxRect(ctx, tx, ty + 11, tw, 6, '#3d405b');
     pxRect(ctx, tx, ty, tw, 11, '#d62828');
-    pxRect(ctx, tx + 3, ty + 4, tw - 5, 12, '#ffd166'); // golden chef apron!
-    // Back-slung black iron wok!
+    pxRect(ctx, tx + 3, ty + 4, tw - 5, 12, '#ffd166');
     if (!isAttacking) {
       pxRect(ctx, tx - 4, ty + 1, 4, 11, '#212529');
     }
   } else if (heroId === 'anand') {
-    // Mamak Teal Sarong + Saffron Vest!
     pxRect(ctx, tx, ty + 10, tw, 7, '#0077b6');
     pxRect(ctx, tx + 2, ty + 12, tw - 4, 2, '#ffd166');
     pxRect(ctx, tx, ty, tw, 10, '#f8f9fa');
     pxRect(ctx, tx, ty, 5, 10, '#f59e0b');
   } else {
-    // Ah Keong: Batik Shorts + White Kopitiam Singlet
     pxRect(ctx, tx, ty + 11, tw, 6, '#1d3557');
     pxRect(ctx, tx + 2, ty + 12, 3, 3, '#e9c46a');
     pxRect(ctx, tx + tw - 5, ty + 13, 3, 2, '#e76f51');
@@ -799,28 +1015,24 @@ export function drawHero(ctx, p, time, isAttacking = false) {
     }
   }
 
-  // Flowing Headband Ribbon Tails
-  const ribbonCol = heroId === 'anand' ? '#00b4d8' : '#d62828';
-  const wave1 = Math.round(Math.sin(time * 15) * 2);
-  const wave2 = Math.round(Math.cos(time * 15) * 3);
-  pxRect(ctx, -14, ty - 11 + wave1, 8, 4, '#140f1d');
-  pxRect(ctx, -13, ty - 10 + wave1, 7, 2, ribbonCol);
-  pxRect(ctx, -19, ty - 10 + wave2, 6, 4, '#140f1d');
-  pxRect(ctx, -18, ty - 9 + wave2, 5, 2, ribbonCol);
-
+  const ribbonCol = heroId === 'anand' ? '#ff9f1c' : heroId === 'mei_ling' ? '#ffd166' : '#d62828';
   const headSet = art.heroHeads[heroId] || art.heroHeads.ah_keong;
-  const headSprite = p.eatAnim > 0 ? headSet.eat : isAttacking ? headSet.roar : headSet.normal;
+  const headSprite = pose === 'eat' ? headSet.eat : pose === 'attack' || pose === 'spin' ? headSet.roar : headSet.normal;
   ctx.drawImage(headSprite, -11, ty - 18);
 
-  const armReach = isAttacking ? 4 : 0;
+  const armReach = pose === 'attack' || pose === 'spin' ? 4 : 0;
   pxRect(ctx, -1 + armReach, ty + 2, 10, 6, '#140f1d');
   pxRect(ctx, 0 + armReach, ty + 3, 6, 4, legSkin);
   pxRect(ctx, 5 + armReach, ty + 3, 3, 4, ribbonCol);
   pxRect(ctx, 7 + armReach, ty + 2, 3, 5, '#ced4da');
 
-  ctx.restore(); // unflip before drawing 1P/2P badge!
+  if (pose === 'hurt' && hurtFlash > 0.14) {
+    pxRect(ctx, -10, ty - 14, 20, 42, 'rgba(255, 255, 255, 0.55)');
+  }
 
-  if (p.playerIndex === 1) {
+  ctx.restore();
+
+  if (!p.isPreview && p.playerIndex === 1) {
     ctx.fillStyle = '#72efdd';
     ctx.font = 'bold 7px monospace';
     ctx.fillText('2P', -5, -49);
@@ -828,153 +1040,278 @@ export function drawHero(ctx, p, time, isAttacking = false) {
   ctx.restore();
 }
 
-export function drawVehicle(ctx, v, time, rider = null) {
-  const hdKey = v.type === 'wok_mech' ? 'vehicle_wokmech' : 'vehicle_trishaw';
-  const hdVeh = hdAssets.sprites[hdKey];
+function drawSpokedWheel(ctx, cx, cy, radius, angle, dark = false) {
+  const rx = Math.round(cx);
+  const ry = Math.round(cy);
 
-  if (hdVeh && hdVeh.normal) {
-    ctx.save();
-    ctx.translate(Math.round(v.x), Math.round(v.y));
+  ctx.fillStyle = '#140f1d';
+  ctx.beginPath();
+  ctx.arc(rx, ry, radius, 0, Math.PI * 2);
+  ctx.fill();
 
-    pxRect(ctx, -30, -2, 60, 5, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = dark ? '#1b1924' : '#2b2d42';
+  ctx.beginPath();
+  ctx.arc(rx, ry, Math.max(2, radius - 1.5), 0, Math.PI * 2);
+  ctx.fill();
 
-    if (!rider && v.hp > 0) {
-      const bounce = Math.round(Math.sin(time * 9) * 3);
-      pxRect(ctx, -23, -64 + bounce, 46, 12, 'rgba(14, 9, 24, 0.92)');
-      pxRect(ctx, -23, -64 + bounce, 46, 2, '#ffd166');
-      ctx.fillStyle = Math.floor(time * 6) % 2 === 0 ? '#ffd166' : '#a3e635';
-      ctx.font = 'bold 8px monospace';
-      ctx.fillText('RIDE [F]', -19, -55 + bounce);
-    }
+  ctx.strokeStyle = dark ? '#495057' : '#adb5bd';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(rx, ry, Math.max(1.5, radius - 2.6), 0, Math.PI * 2);
+  ctx.stroke();
 
-    ctx.save();
-    ctx.scale(v.facing || 1, 1);
-    const moving = Math.abs(v.vx || 0) > 8;
-    const rumble = rider ? Math.sin(time * (v.type === 'wok_mech' ? 16 : 34)) * (moving ? 2.2 : 0.8) : 0;
-
-    if (v.type === 'wok_mech' && !v.onGround) {
-      pxRect(ctx, -22, -18, 10, 16, '#ff9f1c');
-      pxRect(ctx, -19, -15, 5, 11, '#ffffff');
-    }
-
-    const spr = v.hitFlash > 0 ? hdVeh.flash : hdVeh.normal;
-    const dw = spr.width * 0.5;
-    const dh = spr.height * 0.5;
-    ctx.drawImage(spr, -dw * 0.5, -dh + 2 - rumble, dw, dh);
-    ctx.restore();
-
-    // Articulated 360° SNK Swivel Vulcan / Flame Turret Barrel & Directional Muzzle Flash!
-    if (rider) {
-      const aim = v.aimAngle !== undefined ? v.aimAngle : (v.facing || 1) > 0 ? 0 : Math.PI;
-      const recoil = v.muzzleTimer > 0 ? -3 : 0;
-      ctx.save();
-      ctx.translate(0, -30 - rumble);
-      ctx.rotate(aim);
-
-      // Swivel Turret Mount + Twin Brass Vulcan / Flame Barrels
-      pxRect(ctx, -5, -5, 10, 10, '#140f1d');
-      pxRect(ctx, -4, -4, 8, 8, '#495057');
-      pxRect(ctx, 2 + recoil, -4, 22, 8, '#140f1d');
-      pxRect(
-        ctx,
-        3 + recoil,
-        -3,
-        20,
-        2.5,
-        v.type === 'wok_mech' ? '#ff9f1c' : '#eab308'
-      );
-      pxRect(
-        ctx,
-        3 + recoil,
-        0.5,
-        20,
-        2.5,
-        v.type === 'wok_mech' ? '#fb5607' : '#fde047'
-      );
-      pxRect(ctx, 18 + recoil, -4.5, 3, 9, '#adb5bd');
-
-      if (v.muzzleTimer > 0) {
-        pxRect(ctx, 24, -5, 13, 10, '#fff3b0');
-        pxRect(ctx, 27, -2.5, 15, 5, '#ff9f1c');
-      }
-      ctx.restore();
-
-      // Overhead 1P / 2P Locator Tag on Mounted Vehicle!
-      const tagY = -64 - Math.round(Math.sin(time * 7) * 1.5);
-      const tagCol = rider.playerIndex === 1 ? '#72efdd' : '#ffd166';
-      pxRect(ctx, -8, tagY - 7, 16, 8, 'rgba(14, 9, 24, 0.85)');
-      ctx.fillStyle = tagCol;
-      ctx.font = 'bold 6px monospace';
-      ctx.fillText(rider.playerIndex === 1 ? '2P' : '1P', -5, tagY - 1);
-    }
-
-    ctx.restore();
-    return;
+  const spokeR = Math.max(1.5, radius - 2.6);
+  ctx.strokeStyle = dark ? '#6c757d' : '#dee2e6';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 6; i++) {
+    const a = angle + (i * Math.PI) / 3;
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx + Math.cos(a) * spokeR, ry + Math.sin(a) * spokeR);
+    ctx.stroke();
   }
 
+  ctx.fillStyle = dark ? '#6c757d' : '#ffd166';
+  ctx.beginPath();
+  ctx.arc(rx, ry, Math.max(1.5, radius * 0.25), 0, Math.PI * 2);
+  ctx.fill();
+
+  const lugX = rx + Math.cos(angle) * (radius * 0.42);
+  const lugY = ry + Math.sin(angle) * (radius * 0.42);
+  pxRect(ctx, lugX - 1, lugY - 1, 2, 2, dark ? '#adb5bd' : '#ffffff');
+}
+
+function drawSuspensionStrut(ctx, topX, topY, botX, botY) {
+  ctx.strokeStyle = '#140f1d';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(topX), Math.round(topY));
+  ctx.lineTo(Math.round(botX), Math.round(botY));
+  ctx.stroke();
+
+  ctx.strokeStyle = '#adb5bd';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(topX), Math.round(topY));
+  ctx.lineTo(Math.round(botX), Math.round(botY));
+  ctx.stroke();
+
+  const midY = (topY + botY) * 0.5;
+  pxRect(ctx, topX - 2, midY - 1, 4, 2, '#ffbe0b');
+}
+
+function drawMechLeg(ctx, hipX, hipY, footX, footY, isBack, flash) {
+  const kneeX = (hipX + footX) * 0.5 + 3.5;
+  const kneeY = (hipY + footY) * 0.5 - 2;
+  const armorCol = flash ? '#ffffff' : isBack ? '#495057' : '#6c757d';
+  const pistonCol = flash ? '#ffffff' : isBack ? '#adb5bd' : '#dee2e6';
+  const trimCol = flash ? '#ffffff' : isBack ? '#ca8a04' : '#ffbe0b';
+
+  pxRect(ctx, Math.min(hipX, kneeX) - 3, hipY - 1, Math.abs(kneeX - hipX) + 8, 9, '#140f1d');
+  pxRect(ctx, Math.min(hipX, kneeX) - 2, hipY, Math.abs(kneeX - hipX) + 6, 7, armorCol);
+  pxRect(ctx, hipX - 2, hipY + 1, 4, 3, trimCol);
+
+  const shinTop = Math.min(kneeY, footY - 4);
+  const shinH = Math.max(6, Math.abs(footY - 3 - kneeY) + 4);
+  pxRect(ctx, kneeX - 4, shinTop - 1, 8, shinH + 1, '#140f1d');
+  pxRect(ctx, kneeX - 3, shinTop, 6, shinH, armorCol);
+  pxRect(ctx, kneeX - 1, shinTop + 1, 2, Math.max(2, shinH - 2), pistonCol);
+
+  pxRect(ctx, kneeX - 3, kneeY - 2, 6, 5, '#140f1d');
+  pxRect(ctx, kneeX - 2, kneeY - 1, 4, 3, trimCol);
+
+  pxRect(ctx, footX - 6, footY - 5, 14, 5, '#140f1d');
+  pxRect(ctx, footX - 5, footY - 4, 12, 3, armorCol);
+  pxRect(ctx, footX + 1, footY - 4, 6, 3, trimCol);
+}
+
+function drawVehicleRiderHead(ctx, art, rider, x, y, bobY, isActive) {
+  const headSet = art.heroHeads[rider.heroId || 'ah_keong'] || art.heroHeads.ah_keong;
+  const spr = isActive ? headSet.roar : headSet.normal;
+  const dw = spr.width * 0.58;
+  const dh = spr.height * 0.58;
+  ctx.drawImage(spr, Math.round(x), Math.round(y + bobY), Math.round(dw), Math.round(dh));
+}
+
+export function drawVehicle(ctx, v, time, rider = null) {
   const art = getArtCache();
+  const hdKey = v.type === 'wok_mech' ? 'vehicle_wokmech' : 'vehicle_trishaw';
+  const hdVeh = hdAssets.sprites[hdKey];
+  const anim = v.anim || null;
+  const facing = (v.facing || 1) >= 0 ? 1 : -1;
+  const moving = Math.abs(v.vx || 0) > 8;
+  const suspY = anim
+    ? anim.suspensionY
+    : rider
+    ? Math.sin(time * (v.type === 'wok_mech' ? 16 : 34)) * (moving ? 1.8 : 0.6)
+    : 0;
+  const pitch = anim ? anim.pitchAngle : 0;
+  const wheelAngle = anim ? anim.wheelAngle : (v.vx || 0) * time * 0.1;
+  const stridePhase = anim ? anim.stridePhase : moving ? time * 14 : 0;
+  const recoilOffset = anim ? anim.recoilOffset : v.muzzleTimer > 0 ? -3.5 : 0;
+  const riderBobY = anim ? anim.riderBobY : suspY * 0.5;
+  const flash = v.hitFlash > 0;
+  const airHeight = v.onGround ? 0 : Math.max(0, Math.min(110, GROUND_Y - v.y));
+
   ctx.save();
   ctx.translate(Math.round(v.x), Math.round(v.y));
 
-  if (v.hitFlash > 0) {
-    ctx.filter = 'brightness(2.2)';
-  }
+  drawContactShadow(ctx, 0, airHeight, 58, airHeight);
 
-  pxRect(ctx, -28, -3, 56, 5, 'rgba(0,0,0,0.48)');
-
-  // Blinking "RIDE [F]" prompt when unoccupied!
   if (!rider && v.hp > 0) {
     const bounce = Math.round(Math.sin(time * 9) * 3);
-    pxRect(ctx, -21, -56 + bounce, 42, 11, 'rgba(20, 15, 29, 0.88)');
+    pxRect(ctx, -23, -64 + bounce, 46, 12, 'rgba(14, 9, 24, 0.92)');
+    pxRect(ctx, -23, -64 + bounce, 46, 2, '#ffd166');
     ctx.fillStyle = Math.floor(time * 6) % 2 === 0 ? '#ffd166' : '#a3e635';
     ctx.font = 'bold 8px monospace';
-    ctx.fillText('RIDE [F]', -18, -48 + bounce);
+    ctx.fillText('RIDE [F]', -19, -55 + bounce);
   }
 
-  ctx.scale(v.facing || 1, 1);
+  ctx.save();
+  ctx.scale(facing, 1);
 
-  if (v.type === 'trishaw_slug') {
-    const rumble = rider ? Math.round(Math.sin(time * 36) * 1) : 0;
-    // Draw rider peeking inside armed trishaw!
-    if (rider) {
-      const headSet = art.heroHeads[rider.heroId || 'ah_keong'] || art.heroHeads.ah_keong;
-      ctx.drawImage(headSet.roar, -10, -40 + rumble);
-    }
-    ctx.drawImage(art.vehicles.trishawHull, -32, -44 + rumble);
+  if (v.type === 'wok_mech') {
+    const stride = v.onGround ? Math.sin(stridePhase) * 7.5 : 3.5;
+    const liftBack = v.onGround ? Math.max(0, -Math.cos(stridePhase)) * 5 : 4;
+    const liftFront = v.onGround ? Math.max(0, Math.cos(stridePhase)) * 5 : 2;
 
-    // Spinning spoked wheels!
-    for (const wx of [-16, 16]) {
-      pxRect(ctx, wx - 7, -14, 14, 14, '#140f1d');
-      pxRect(ctx, wx - 5, -12, 10, 10, '#dee2e6');
-      pxRect(ctx, wx - 3, -10, 6, 6, '#495057');
-    }
-    // Gatling muzzle flash when firing!
-    if (v.muzzleTimer > 0) {
-      pxRect(ctx, 34, -26 + rumble, 12, 8, '#fff3b0');
-      pxRect(ctx, 36, -24 + rumble, 14, 4, '#ff9f1c');
-    }
-  } else {
-    // Bipedal Wok-Mech Exosuit!
-    const moving = Math.abs(v.vx || 0) > 8;
-    const step = moving ? Math.sin(time * 14) * 6 : 0;
-    // Hydraulic Mech Legs
-    for (const side of [-1, 1]) {
-      const lx = Math.round(side * 8 + side * step);
-      pxRect(ctx, lx - 5, -18, 10, 18, '#140f1d');
-      pxRect(ctx, lx - 3, -16, 6, 14, '#6c757d');
-      pxRect(ctx, lx - 5, -4, 12, 4, '#ffbe0b');
-    }
-    // Jet thruster flames when airborne!
+    drawMechLeg(ctx, -7, -18 + suspY, -7 - stride, -liftBack, true, flash);
+
     if (!v.onGround) {
-      pxRect(ctx, -18, -12, 8, 12, '#ff9f1c');
-      pxRect(ctx, -16, -10, 4, 8, '#ffffff');
+      const flicker = Math.round(Math.sin(time * 40) * 2);
+      pxRect(ctx, -22, -18 + suspY, 10, 15 + flicker, '#ff9f1c');
+      pxRect(ctx, -19, -15 + suspY, 5, 10 + flicker, '#ffffff');
     }
-    const bob = moving ? Math.abs(Math.cos(time * 14)) * 2 : 0;
-    if (rider) {
-      const headSet = art.heroHeads[rider.heroId || 'ah_keong'] || art.heroHeads.ah_keong;
-      ctx.drawImage(headSet.roar, -8, -54 - bob);
+
+    ctx.save();
+    ctx.translate(0, Math.round(suspY));
+    ctx.translate(0, -24);
+    ctx.rotate(pitch);
+    ctx.translate(0, 24);
+
+    if (hdVeh && hdVeh.normal) {
+      const spr = flash ? hdVeh.flash : hdVeh.normal;
+      const dw = spr.width * 0.5;
+      const dh = spr.height * 0.5;
+      const splitY = Math.min(92, spr.height);
+      const wokX = Math.min(92, spr.width);
+      const wokW = Math.max(0, spr.width - wokX);
+      const wokH = Math.max(0, Math.min(24, spr.height - splitY));
+      if (rider) {
+        pxRect(ctx, -7, -53, 16, 6, '#140f1d');
+        pxRect(ctx, -6, -52, 14, 4, '#343a40');
+        drawVehicleRiderHead(ctx, art, rider, -6, -63, riderBobY, v.muzzleTimer > 0 || moving);
+      }
+      ctx.drawImage(spr, 0, 0, spr.width, splitY, -dw * 0.5, -dh + 2, dw, splitY * 0.5);
+      if (wokW > 0 && wokH > 0) {
+        ctx.drawImage(
+          spr,
+          wokX,
+          splitY,
+          wokW,
+          wokH,
+          -dw * 0.5 + wokX * 0.5,
+          -dh + 2 + splitY * 0.5,
+          wokW * 0.5,
+          wokH * 0.5
+        );
+      }
+    } else {
+      if (flash) ctx.filter = 'brightness(2.2)';
+      if (rider) {
+        drawVehicleRiderHead(ctx, art, rider, -7, -56, riderBobY, v.muzzleTimer > 0 || moving);
+      }
+      ctx.drawImage(art.vehicles.wokMechTorso, -26, -50);
     }
-    ctx.drawImage(art.vehicles.wokMechTorso, -26, -50 - bob);
+    ctx.restore();
+
+    drawMechLeg(ctx, 3, -17 + suspY, 3 + stride, -liftFront, false, flash);
+  } else {
+    const wheelDroop = v.onGround ? 0 : 1.5;
+    const localWheelAngle = wheelAngle * facing;
+
+    drawSpokedWheel(ctx, -7, -6.5 + wheelDroop, 6.5, localWheelAngle, true);
+    drawSpokedWheel(ctx, 21, -7.5 + wheelDroop, 6.5, localWheelAngle * 1.25, true);
+    drawSuspensionStrut(ctx, -20, -14 + suspY, -20, -9.5 + wheelDroop);
+    drawSuspensionStrut(ctx, 9.5, -12 + suspY, 9.5, -7.5 + wheelDroop);
+
+    ctx.save();
+    ctx.translate(0, Math.round(suspY));
+    ctx.translate(0, -16);
+    ctx.rotate(pitch);
+    ctx.translate(0, 16);
+
+    if (hdVeh && hdVeh.normal) {
+      const spr = flash ? hdVeh.flash : hdVeh.normal;
+      const dw = spr.width * 0.5;
+      const dh = spr.height * 0.5;
+      const hullH = Math.min(86, spr.height);
+      ctx.drawImage(spr, 0, 0, spr.width, hullH, -dw * 0.5, -dh + 2, dw, hullH * 0.5);
+      if (rider) {
+        pxRect(ctx, -22, -31, 14, 5, '#140f1d');
+        drawVehicleRiderHead(ctx, art, rider, -21, -40, riderBobY, v.muzzleTimer > 0 || moving);
+      }
+    } else {
+      if (flash) ctx.filter = 'brightness(2.2)';
+      if (rider) {
+        drawVehicleRiderHead(ctx, art, rider, -10, -40, riderBobY, v.muzzleTimer > 0 || moving);
+      }
+      ctx.drawImage(art.vehicles.trishawHull, -32, -44);
+    }
+    ctx.restore();
+
+    drawSpokedWheel(ctx, -20, -9.5 + wheelDroop, 9.5, localWheelAngle, false);
+    drawSpokedWheel(ctx, 9.5, -7.5 + wheelDroop, 7.5, localWheelAngle * 1.25, false);
+  }
+
+  ctx.restore();
+
+  if (rider) {
+    const aim = v.aimAngle !== undefined ? v.aimAngle : facing > 0 ? 0 : Math.PI;
+    const recoil = recoilOffset;
+    ctx.save();
+    ctx.translate(0, Math.round(-30 + suspY));
+    ctx.rotate(aim);
+
+    pxRect(ctx, -5, -5, 10, 10, '#140f1d');
+    pxRect(ctx, -4, -4, 8, 8, '#495057');
+    pxRect(ctx, 2 + recoil, -4, 22, 8, '#140f1d');
+    pxRect(
+      ctx,
+      3 + recoil,
+      -3,
+      20,
+      2.5,
+      v.type === 'wok_mech' ? '#ff9f1c' : '#eab308'
+    );
+    pxRect(
+      ctx,
+      3 + recoil,
+      0.5,
+      20,
+      2.5,
+      v.type === 'wok_mech' ? '#fb5607' : '#fde047'
+    );
+    pxRect(ctx, 18 + recoil, -4.5, 3, 9, '#adb5bd');
+
+    if (anim && anim.casingTimer > 0 && v.type !== 'wok_mech') {
+      pxRect(ctx, -2 + recoil * 0.4, -7, 3, 2, '#fde047');
+    }
+
+    if (v.muzzleTimer > 0) {
+      const fx = 24 + recoil * 0.35;
+      pxRect(ctx, fx, -5, 13, 10, '#fff3b0');
+      pxRect(ctx, fx + 3, -2.5, 15, 5, '#ff9f1c');
+      pxRect(ctx, fx + 1, -1.5, 8, 3, '#ffffff');
+    }
+    ctx.restore();
+
+    const tagY = Math.round(-68 + suspY * 0.5 - Math.sin(time * 7) * 1.5);
+    const tagCol = rider.playerIndex === 1 ? '#72efdd' : '#ffd166';
+    pxRect(ctx, -8, tagY - 7, 16, 8, 'rgba(14, 9, 24, 0.85)');
+    ctx.fillStyle = tagCol;
+    ctx.font = 'bold 6px monospace';
+    ctx.fillText(rider.playerIndex === 1 ? '2P' : '1P', -5, tagY - 1);
   }
 
   ctx.restore();

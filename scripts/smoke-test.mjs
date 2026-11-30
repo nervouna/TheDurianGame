@@ -115,7 +115,16 @@ const {
   resetVerletChain,
   stepVerletChain
 } = await import('../src/sim/verlet_chain.js');
-const { drawDurianFlail } = await import('../src/sprites.js');
+const {
+  createHeroAnimState,
+  resetHeroAnim,
+  updateHeroAnim,
+  createVehicleAnimState,
+  updateVehicleAnim
+} = await import('../src/render/animation.js');
+const { hurtPlayer } = await import('../src/sim/combat.js');
+const { hdAssets } = await import('../src/assets.js');
+const { drawDurianFlail, drawHero, drawVehicle } = await import('../src/sprites.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -993,6 +1002,359 @@ G.coopEnabled = false;
   drawDurianFlail(mockCtx, 180, 236, G.flail, DURIAN_VARIETIES.blackthorn, false, 1.5, 'anand');
 }
 
+// 14. Hero & Vehicle Multi-Pose Hybrid Animation + Secondary Motion
+const VALID_HERO_POSES = new Set([
+  'idle',
+  'run',
+  'jump_rise',
+  'jump_fall',
+  'attack',
+  'spin',
+  'eat',
+  'hurt'
+]);
+
+function assertValidHeroAnim(anim, label) {
+  assert(anim && typeof anim === 'object', `${label}: missing hero anim state`);
+  assert(VALID_HERO_POSES.has(anim.pose), `${label}: invalid hero pose '${anim.pose}'`);
+  assert(
+    Number.isFinite(anim.squashX) && anim.squashX >= 0.5 && anim.squashX <= 1.6,
+    `${label}: invalid squashX (${anim.squashX})`
+  );
+  assert(
+    Number.isFinite(anim.squashY) && anim.squashY >= 0.5 && anim.squashY <= 1.6,
+    `${label}: invalid squashY (${anim.squashY})`
+  );
+  assert(Number.isFinite(anim.leanAngle), `${label}: non-finite leanAngle`);
+  assert(Number.isFinite(anim.stridePhase), `${label}: non-finite stridePhase`);
+  assert(Number.isFinite(anim.bobOffset), `${label}: non-finite bobOffset`);
+  assert(Number.isFinite(anim.hurtFlash) && anim.hurtFlash >= 0, `${label}: invalid hurtFlash`);
+  assert(
+    Array.isArray(anim.ribbonNodes) && anim.ribbonNodes.length === 5,
+    `${label}: expected 5 ribbonNodes, got ${anim.ribbonNodes?.length}`
+  );
+  for (let i = 0; i < anim.ribbonNodes.length; i++) {
+    const n = anim.ribbonNodes[i];
+    assert(
+      n &&
+        Number.isFinite(n.x) &&
+        Number.isFinite(n.y) &&
+        Number.isFinite(n.prevX) &&
+        Number.isFinite(n.prevY),
+      `${label}: non-finite ribbon node at ${i}`
+    );
+    if (i > 0) {
+      const prev = anim.ribbonNodes[i - 1];
+      const segDist = Math.hypot(n.x - prev.x, n.y - prev.y);
+      assert(Number.isFinite(segDist) && segDist <= 14, `${label}: ribbon segment ${i} stretched (${segDist})`);
+    }
+  }
+}
+
+function assertValidVehicleAnim(anim, label) {
+  assert(anim && typeof anim === 'object', `${label}: missing vehicle anim state`);
+  for (const field of [
+    'suspensionY',
+    'suspensionV',
+    'pitchAngle',
+    'pitchV',
+    'wheelAngle',
+    'stridePhase',
+    'recoilOffset',
+    'exhaustTimer',
+    'casingTimer',
+    'riderBobY',
+    'riderBobV'
+  ]) {
+    assert(Number.isFinite(anim[field]), `${label}: non-finite vehicle anim field ${field}=${anim[field]}`);
+  }
+}
+
+// 14a. Pure hero & vehicle anim unit guards (zero dt, NaN recovery, teleport)
+{
+  const heroStub = { heroId: 'mei_ling', x: 120, y: GROUND_Y, vx: 0, vy: 0, facing: 1, onGround: true, eatAnim: 0, hurtTimer: 0 };
+  heroStub.anim = createHeroAnimState(heroStub.x, heroStub.y, heroStub.facing, heroStub.heroId);
+  assertValidHeroAnim(heroStub.anim, 'hero-anim-init');
+
+  updateHeroAnim(heroStub, null, 0);
+  assertValidHeroAnim(heroStub.anim, 'hero-anim-zero-dt');
+
+  heroStub.anim.ribbonNodes[2].x = Number.NaN;
+  updateHeroAnim(heroStub, null, 1 / 60);
+  assertValidHeroAnim(heroStub.anim, 'hero-anim-nan-recovery');
+
+  heroStub.x = 1200;
+  updateHeroAnim(heroStub, null, 1 / 60);
+  assertValidHeroAnim(heroStub.anim, 'hero-anim-teleport');
+  resetHeroAnim(heroStub.anim, 120, GROUND_Y, -1, 'anand');
+  assertValidHeroAnim(heroStub.anim, 'hero-anim-reset');
+
+  const vehStub = { type: 'trishaw_slug', x: 200, y: GROUND_Y, vx: 120, vy: 0, facing: 1, onGround: true, rider: heroStub };
+  vehStub.anim = createVehicleAnimState(vehStub.type);
+  updateVehicleAnim(vehStub, 0);
+  updateVehicleAnim(vehStub, 1 / 60);
+  assertValidVehicleAnim(vehStub.anim, 'veh-anim-unit');
+}
+
+// 14b. Hero pose lifecycle: idle -> run -> jump_rise -> jump_fall -> landing squash -> attack -> spin -> eat -> hurt
+for (const heroId of heroes) {
+  api.setSeed(313);
+  api.loadMission(0, heroId);
+  api.stepFrames(2);
+  assertValidHeroAnim(G.hero.anim, `${heroId}-idle`);
+  assert(G.hero.anim.pose === 'idle', `Expected ${heroId} initial pose idle, got ${G.hero.anim.pose}`);
+
+  api.setInputState({ keys: { KeyD: true } });
+  let sawRun = false;
+  let peakStride = 0;
+  let peakLean = 0;
+  let sawStepDust = false;
+  for (let f = 0; f < 22; f++) {
+    api.stepFrames(1);
+    assertValidHeroAnim(G.hero.anim, `${heroId}-run-${f}`);
+    if (G.hero.anim.pose === 'run') sawRun = true;
+    peakStride = Math.max(peakStride, G.hero.anim.stridePhase);
+    peakLean = Math.max(peakLean, G.hero.anim.leanAngle);
+    if (G.particles.length > 0) sawStepDust = true;
+  }
+  assert(sawRun && peakStride > 2 && peakLean > 0.05, `${heroId}: run pose/stride/lean failed`);
+  assert(sawStepDust, `${heroId}: expected footstep dust puffs while running`);
+
+  api.setInputState({ keys: { KeyD: true }, justPressed: { Space: true } });
+  api.stepFrames(1);
+  assertValidHeroAnim(G.hero.anim, `${heroId}-jump-start`);
+  assert(G.hero.anim.pose === 'jump_rise', `Expected ${heroId} jump_rise, got ${G.hero.anim.pose}`);
+  assert(G.hero.anim.squashY > 1.05 && G.hero.anim.squashX < 0.95, `${heroId}: expected jump launch stretch`);
+
+  api.setInputState({ keys: { KeyD: true } });
+  let sawJumpFall = false;
+  let landingSquashX = 1;
+  let landingSquashY = 1;
+  let landed = false;
+  for (let f = 0; f < 75; f++) {
+    api.stepFrames(1);
+    assertValidHeroAnim(G.hero.anim, `${heroId}-air-${f}`);
+    if (G.hero.anim.pose === 'jump_fall') sawJumpFall = true;
+    if (sawJumpFall && G.hero.onGround && !landed) {
+      landed = true;
+      landingSquashX = G.hero.anim.squashX;
+      landingSquashY = G.hero.anim.squashY;
+      break;
+    }
+  }
+  api.clearInputState();
+  assert(sawJumpFall && landed, `${heroId}: expected jump_fall and touchdown`);
+  assert(
+    landingSquashX > 1.08 && landingSquashY < 0.92,
+    `${heroId}: expected landing squash (x=${landingSquashX}, y=${landingSquashY})`
+  );
+
+  api.stepFrames(24);
+  assertValidHeroAnim(G.hero.anim, `${heroId}-spring-recover`);
+  assert(
+    Math.abs(G.hero.anim.squashX - 1) < 0.08 && Math.abs(G.hero.anim.squashY - 1) < 0.08,
+    `${heroId}: expected squash/stretch spring-back toward 1.0`
+  );
+
+  api.setInputState({ keys: { KeyJ: true }, justPressed: { KeyJ: true } });
+  api.stepFrames(1);
+  assertValidHeroAnim(G.hero.anim, `${heroId}-attack`);
+  assert(G.hero.anim.pose === 'attack', `Expected ${heroId} attack pose, got ${G.hero.anim.pose}`);
+
+  api.setInputState({ keys: { KeyJ: true } });
+  let sawSpin = false;
+  for (let f = 0; f < 18; f++) {
+    api.stepFrames(1);
+    assertValidHeroAnim(G.hero.anim, `${heroId}-spin-${f}`);
+    if (G.hero.anim.pose === 'spin') sawSpin = true;
+  }
+  api.clearInputState();
+  assert(sawSpin, `${heroId}: expected spin pose while holding KeyJ`);
+
+  api.stepFrames(20);
+  tapKey('KeyL');
+  assertValidHeroAnim(G.hero.anim, `${heroId}-eat`);
+  assert(G.hero.anim.pose === 'eat', `Expected ${heroId} eat pose, got ${G.hero.anim.pose}`);
+  api.stepFrames(34);
+
+  G.hero.invuln = 0;
+  G.hero.shield = 0;
+  hurtPlayer(G.hero, 12);
+  api.stepFrames(1);
+  assertValidHeroAnim(G.hero.anim, `${heroId}-hurt`);
+  assert(G.hero.anim.pose === 'hurt', `Expected ${heroId} hurt pose, got ${G.hero.anim.pose}`);
+  assert(G.hero.anim.hurtFlash > 0 && G.hero.anim.leanAngle < 0, `${heroId}: hurt flash/lean missing`);
+}
+
+// 14c. 2P Co-op independent hero animation states
+api.setSeed(9002);
+api.openTitlePreview();
+tapKey('KeyJ', 1);
+tapKey('KeyC', 1);
+tapKey('KeyJ', 1);
+tapKey('KeyJ', 2);
+assert(G.hero.anim !== G.coopHero.anim, '2P co-op heroes must have independent anim state');
+api.setInputState({ keys: { KeyD: true, ArrowLeft: true } });
+api.stepFrames(12);
+api.clearInputState();
+assertValidHeroAnim(G.hero.anim, 'coop-p1-anim');
+assertValidHeroAnim(G.coopHero.anim, 'coop-p2-anim');
+assert(G.hero.anim.pose === 'run' && G.coopHero.anim.pose === 'run', 'Both 2P heroes should enter run pose');
+G.coopEnabled = false;
+
+// 14d. Vehicle suspension compression, wheel rotation, mech stride, exhaust & turret recoil
+{
+  api.setSeed(5150);
+  api.jumpToVehicleCombat(0, 'ah_keong');
+  const v = G.hero.vehicle;
+  assert(v && v.anim, 'Expected mounted Trishaw Slug to have anim state');
+  assertValidVehicleAnim(v.anim, 'trishaw-mount');
+
+  const startWheel = v.anim.wheelAngle;
+  api.setInputState({ keys: { KeyD: true } });
+  api.stepFrames(16);
+  const wheelAfterRight = v.anim.wheelAngle;
+  assert(wheelAfterRight > startWheel + 0.5, `Expected Trishaw wheelAngle to increase moving right (${startWheel} -> ${wheelAfterRight})`);
+
+  api.setInputState({ keys: { KeyA: true } });
+  api.stepFrames(16);
+  const wheelAfterLeft = v.anim.wheelAngle;
+  assert(wheelAfterLeft < wheelAfterRight - 0.5, `Expected Trishaw wheelAngle to decrease moving left (${wheelAfterRight} -> ${wheelAfterLeft})`);
+
+  api.setInputState({ justPressed: { Space: true } });
+  api.stepFrames(1);
+  api.clearInputState();
+  let trishawLanded = false;
+  let peakTrishawSusp = 0;
+  let peakRiderBob = 0;
+  for (let f = 0; f < 60; f++) {
+    api.stepFrames(1);
+    assertValidVehicleAnim(v.anim, `trishaw-air-${f}`);
+    if (v.onGround && f > 5) {
+      trishawLanded = true;
+    }
+    if (trishawLanded) {
+      peakTrishawSusp = Math.max(peakTrishawSusp, v.anim.suspensionY);
+      peakRiderBob = Math.max(peakRiderBob, Math.abs(v.anim.riderBobY));
+    }
+  }
+  assert(trishawLanded && peakTrishawSusp > 0.6, `Expected Trishaw landing suspension compression > 0.6, got ${peakTrishawSusp}`);
+  assert(peakRiderBob > 0.1, `Expected Trishaw rider reaction bobbing > 0.1, got ${peakRiderBob}`);
+
+  api.setInputState({ keys: { KeyJ: true } });
+  let peakRecoil = 0;
+  let sawCasing = false;
+  for (let f = 0; f < 10; f++) {
+    api.stepFrames(1);
+    peakRecoil = Math.min(peakRecoil, v.anim.recoilOffset);
+    if (v.anim.casingTimer > 0) sawCasing = true;
+  }
+  api.clearInputState();
+  assert(peakRecoil < -1.0, `Expected turret recoil kickback < -1.0, got ${peakRecoil}`);
+  assert(sawCasing, 'Expected brass casing timer trigger on Trishaw turret fire');
+  api.stepFrames(16);
+  assert(Math.abs(v.anim.recoilOffset) < 0.25, `Expected turret recoilOffset to snap back toward 0, got ${v.anim.recoilOffset}`);
+
+  api.jumpToVehicleCombat(2, 'mei_ling');
+  const mech = G.hero.vehicle;
+  assert(mech && mech.type === 'wok_mech' && mech.anim, 'Expected Wok-Mech anim state');
+  api.setInputState({ keys: { KeyD: true, KeyJ: true } });
+  let peakMechRecoil = 0;
+  for (let f = 0; f < 14; f++) {
+    api.stepFrames(1);
+    assertValidVehicleAnim(mech.anim, `wokmech-stride-${f}`);
+    peakMechRecoil = Math.min(peakMechRecoil, mech.anim.recoilOffset);
+  }
+  api.clearInputState();
+  assertValidVehicleAnim(mech.anim, 'wokmech-stride-fire');
+  assert(mech.anim.stridePhase > 0.8, `Expected Wok-Mech stridePhase to advance, got ${mech.anim.stridePhase}`);
+  assert(peakMechRecoil < -1.0, `Expected Wok-Mech turret recoil < -1.0, got ${peakMechRecoil}`);
+}
+
+// 14e. Backwards compatibility of drawHero & drawVehicle (without anim and with mock HD sprites)
+{
+  const mockCtx = makeMockCanvas(512, 288).getContext('2d');
+  for (const heroId of heroes) {
+    drawHero(
+      mockCtx,
+      {
+        x: 100,
+        y: 110,
+        vx: 40,
+        onGround: true,
+        facing: 1,
+        heroId,
+        isPreview: true,
+        invuln: 0,
+        overheatTimer: 0,
+        eatAnim: 0,
+        shield: 0
+      },
+      1.25,
+      true
+    );
+  }
+  drawVehicle(
+    mockCtx,
+    { type: 'trishaw_slug', x: 180, y: GROUND_Y, vx: 60, facing: 1, onGround: true, hp: 100, muzzleTimer: 0.05 },
+    1.25,
+    { heroId: 'ah_keong', playerIndex: 0 }
+  );
+  drawVehicle(
+    mockCtx,
+    { type: 'wok_mech', x: 240, y: GROUND_Y, vx: 50, facing: -1, onGround: true, hp: 120, muzzleTimer: 0 },
+    1.25,
+    null
+  );
+
+  const savedSprites = { ...hdAssets.sprites };
+  hdAssets.sprites.hero_ah_keong = { normal: makeMockCanvas(68, 98), flash: makeMockCanvas(68, 98) };
+  hdAssets.sprites.hero_mei_ling = { normal: makeMockCanvas(85, 98), flash: makeMockCanvas(85, 98) };
+  hdAssets.sprites.hero_anand = { normal: makeMockCanvas(75, 98), flash: makeMockCanvas(75, 98) };
+  hdAssets.sprites.vehicle_trishaw = { normal: makeMockCanvas(140, 114), flash: makeMockCanvas(140, 114) };
+  hdAssets.sprites.vehicle_wokmech = { normal: makeMockCanvas(136, 125), flash: makeMockCanvas(136, 125) };
+  try {
+    for (const pose of ['idle', 'run', 'jump_rise', 'jump_fall', 'attack', 'eat', 'hurt']) {
+      const anim = createHeroAnimState(180, GROUND_Y, 1, 'ah_keong');
+      anim.pose = pose;
+      anim.hurtFlash = pose === 'hurt' ? 0.25 : 0;
+      drawHero(
+        mockCtx,
+        {
+          x: 180,
+          y: pose.startsWith('jump') ? GROUND_Y - 24 : GROUND_Y,
+          vx: pose === 'run' ? 140 : 0,
+          vy: pose === 'jump_rise' ? -120 : pose === 'jump_fall' ? 120 : 0,
+          onGround: !pose.startsWith('jump'),
+          facing: 1,
+          heroId: 'ah_keong',
+          invuln: 0,
+          overheatTimer: 0,
+          eatAnim: pose === 'eat' ? 0.3 : 0,
+          shield: 0,
+          anim
+        },
+        2.0,
+        pose === 'attack'
+      );
+    }
+    drawVehicle(
+      mockCtx,
+      { type: 'trishaw_slug', x: 160, y: GROUND_Y, vx: 80, facing: 1, onGround: true, hp: 100, muzzleTimer: 0.05, anim: createVehicleAnimState('trishaw_slug') },
+      2.0,
+      G.hero
+    );
+    drawVehicle(
+      mockCtx,
+      { type: 'wok_mech', x: 220, y: GROUND_Y, vx: 70, facing: 1, onGround: false, hp: 100, anim: createVehicleAnimState('wok_mech') },
+      2.0,
+      G.hero
+    );
+  } finally {
+    hdAssets.sprites = savedSprites;
+  }
+}
+
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse & Verlet chain physics verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics & hybrid hero/vehicle animation verified.`
 );
