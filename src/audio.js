@@ -1,11 +1,13 @@
 // Neo-Geo / Arcade style Web Audio synthesizer + Metal Slug voice stingers + BGM hook
 import { ArcadeBGM } from './bgm.js';
+import { createDSPSynth } from './audio/dsp_synth.js';
 
 class ArcadeAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.bgm = new ArcadeBGM(this);
+    this.synth = createDSPSynth();
+    this.bgm = new ArcadeBGM(this, this.synth);
   }
 
   init() {
@@ -20,10 +22,21 @@ class ArcadeAudio {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (this.synth) {
+      if (this.ctx && !this.synth.isReady()) {
+        this.synth.init(this.ctx);
+      } else if (!this.ctx && this.synth.init()) {
+        this.ctx = this.synth.ctx;
+      }
+      this.synth.setMuted(this.muted);
+    }
   }
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.synth) {
+      this.synth.setMuted(this.muted);
+    }
     if (this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
