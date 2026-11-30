@@ -33,6 +33,11 @@ import {
 } from './combat.js';
 import { createVerletChain } from './verlet_chain.js';
 import {
+  createHeroAnimState,
+  resetHeroAnim,
+  updateHeroAnim
+} from '../render/animation.js';
+import {
   tryMountOrEjectVehicle,
   updateMountedVehicle,
   updateVehicles
@@ -77,8 +82,10 @@ export function createHeroEntity(heroId, x, playerIndex = 0) {
     overheatTimer: 0,
     burpTimer: 0,
     eatAnim: 0,
+    hurtTimer: 0,
     swingCount: 0,
     vehicle: null,
+    anim: createHeroAnimState(x, GROUND_Y, 1, def.id),
     durianType: 'kampung',
     ammo: {
       kampung: Infinity,
@@ -132,9 +139,16 @@ export function prepareHeroForStage(h, f, spawnX) {
   h.jumpBuffer = createJumpBufferState(0, 0);
   h.vehicle = null;
   h.invuln = 1.0;
+  h.eatAnim = 0;
+  h.hurtTimer = 0;
   if (h.hp <= 0) h.hp = Math.round(h.maxHp * 0.6);
   if (hasPerk('nyonya_shield')) h.shield = 30;
   if (hasPerk('thermobaric_master')) h.bioBombs += 2;
+  if (!h.anim) {
+    h.anim = createHeroAnimState(spawnX, GROUND_Y, h.facing || 1, h.heroId);
+  } else {
+    resetHeroAnim(h.anim, spawnX, GROUND_Y, h.facing || 1, h.heroId);
+  }
   resetHeroFlail(h, f);
 }
 
@@ -194,7 +208,8 @@ export function updateSinglePlayer(p, f, dt) {
   const controls = readPlayerControls(p);
 
   if (p.invuln > 0) p.invuln -= dt;
-  if (p.eatAnim > 0) p.eatAnim -= dt;
+  if (p.eatAnim > 0) p.eatAnim = Math.max(0, p.eatAnim - dt);
+  if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
 
   if (tryMountOrEjectVehicle(p, controls.mountJust)) {
     return;
@@ -215,14 +230,6 @@ export function updateSinglePlayer(p, f, dt) {
   p.vx = controls.moveDir * moveSpeed;
   if (controls.moveDir !== 0 && f.state === 'idle') {
     p.facing = controls.moveDir;
-  }
-
-  if (controls.moveDir !== 0 && p.onGround) {
-    p.stepDustTimer += dt;
-    if (p.stepDustTimer >= 0.16) {
-      p.stepDustTimer = 0;
-      spawnParticles(p.x - p.facing * 6, p.y - 1, 2, ['#c9b89e', '#8d7b68'], 10, 32, -20, 2);
-    }
   }
 
   if (!p.jumpBuffer) {
@@ -252,7 +259,6 @@ export function updateSinglePlayer(p, f, dt) {
   }
 
   const prevY = p.y;
-  const wasAir = !p.onGround;
   p.vy += GRAVITY * dt;
   p.x += p.vx * dt;
   p.y += p.vy * dt;
@@ -262,9 +268,6 @@ export function updateSinglePlayer(p, f, dt) {
     p.vy = 0;
     p.onGround = true;
     p.jumpsLeft = p.maxJumps;
-    if (wasAir) {
-      spawnParticles(p.x, GROUND_Y, 5, ['#dfd3bd', '#8d7b68'], 20, 60, 40, 2);
-    }
   }
 
   const minX = Math.max(18, G.camX + 16);
@@ -294,6 +297,7 @@ export function updateSinglePlayer(p, f, dt) {
   }
 
   updateHeroFlail(p, f, dt, controls.attackJust, controls.attackHeld);
+  updateHeroAnim(p, f, dt);
 }
 
 export function updatePlaying(dt) {

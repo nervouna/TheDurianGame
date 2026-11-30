@@ -268,6 +268,10 @@ export function hurtPlayer(p, rawDmg) {
   if (p.vehicle) {
     p.vehicle.hp -= scaledDmg;
     p.vehicle.hitFlash = 0.1;
+    if (p.vehicle.anim) {
+      p.vehicle.anim.suspensionV += 48;
+      p.vehicle.anim.riderBobV += 30;
+    }
     p.invuln = 0.35;
     sfx.hitMeat(false);
     addShake(3.5, 0.12);
@@ -287,10 +291,12 @@ export function hurtPlayer(p, rawDmg) {
     addPopup(p.x, p.y - 44, '娘惹盾抵挡!', '#72efdd');
     if (rem <= 0) return;
     p.hp = Math.max(0, p.hp - rem);
+    p.hurtTimer = 0.28;
   } else {
     const actual = p.overheatTimer > 0 ? Math.round(scaledDmg * 0.65) : scaledDmg;
     p.hp = Math.max(0, p.hp - actual);
     p.invuln = 0.85;
+    p.hurtTimer = 0.28;
     sfx.playerHurt();
     addShake(5, 0.2);
     addPopup(p.x, p.y - 44, `-${actual} ALAMAK!`, '#ff4d6d');
@@ -303,6 +309,7 @@ export function hurtPlayer(p, rawDmg) {
       G.revives--;
       p.hp = p.maxHp;
       p.invuln = 2.4;
+      p.hurtTimer = 0;
       G.bullets.length = 0;
       sfx.overheat('PHOENIX DURIAN REVIVE!');
       addShake(9, 0.4);
