@@ -1,5 +1,6 @@
 import { G, W, H } from '../core/state.js';
 import { getCableLightEmitters } from '../sim/cables.js';
+import { getPylonTetherPairs } from '../sim/perks.js';
 
 export const MAX_LIGHTS = 32;
 export const MAX_SHOCKWAVES = 4;
@@ -314,6 +315,78 @@ export function collectFrameLights(state = G) {
       const midY = (finiteOr(arc.y1, 0) + finiteOr(arc.y2, 0)) * 0.5;
       const fade = clamp(finiteOr(arc.life, 0.2) / 0.2, 0.25, 1.0);
       pushLight(candidates, camX, midX, midY, [0.86, 0.98, 0.64], 0.17, 1.25 * fade, 90);
+    }
+  }
+
+  if (Array.isArray(state.parryBeams)) {
+    for (const beam of state.parryBeams) {
+      if (!beam) continue;
+      const maxL = Math.max(0.01, finiteOr(beam.maxLife, 0.36));
+      const fade = clamp(finiteOr(beam.life, maxL) / maxL, 0.25, 1.0);
+      const x1 = finiteOr(beam.x1, 0);
+      const x2 = finiteOr(beam.x2, 0);
+      const y = finiteOr(beam.y, GROUND_LINE_Y - 24);
+      for (let k = 0; k < 4; k++) {
+        const t = 0.08 + k * 0.28;
+        const bx = x1 + (x2 - x1) * t;
+        const color = k % 2 === 0 ? [1.0, 0.88, 0.42] : [0.38, 0.90, 1.0];
+        pushLight(candidates, camX, bx, y, color, 0.16, 1.15 * fade, 94);
+      }
+    }
+  }
+
+  if (Array.isArray(state.vortexFields)) {
+    for (const vf of state.vortexFields) {
+      if (!vf) continue;
+      if (vf.blast) {
+        const maxL = Math.max(0.01, finiteOr(vf.maxLife, 0.42));
+        const fade = clamp(finiteOr(vf.life, maxL) / maxL, 0.2, 1.0);
+        pushLight(candidates, camX, vf.x, vf.y, [0.92, 0.64, 1.0], 0.26, 1.3 * fade, 96);
+      } else {
+        const charge = clamp(finiteOr(vf.charge, 0), 0, 1);
+        const pulse = 0.85 + 0.15 * Math.sin(time * 12);
+        pushLight(
+          candidates,
+          camX,
+          vf.x,
+          vf.y,
+          [0.78, 0.44, 1.0],
+          clamp(0.15 + charge * 0.11, 0.12, 0.3),
+          (0.85 + charge * 0.4) * pulse,
+          89
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(state.orbitals)) {
+    for (const orb of state.orbitals) {
+      if (!orb) continue;
+      const color = orb.cryo ? [0.38, 0.92, 1.0] : [1.0, 0.84, 0.28];
+      const flash = finiteOr(orb.flashTimer, 0) > 0 ? 0.32 : 0;
+      pushLight(candidates, camX, orb.x, orb.y, color, 0.095, 0.68 + flash, 84);
+    }
+  }
+
+  if (Array.isArray(state.pylons)) {
+    for (const py of state.pylons) {
+      if (!py) continue;
+      const pulse = 0.82 + 0.18 * Math.sin(time * 18 + finiteOr(py.x, 0) * 0.2);
+      pushLight(
+        candidates,
+        camX,
+        py.x,
+        finiteOr(py.y, GROUND_LINE_Y) - 18,
+        [1.0, 0.64, 0.22],
+        0.13,
+        0.78 * pulse,
+        81
+      );
+    }
+    for (const [a, b] of getPylonTetherPairs(state.pylons)) {
+      const midX = (finiteOr(a.x, 0) + finiteOr(b.x, 0)) * 0.5;
+      const midY = (finiteOr(a.y, GROUND_LINE_Y) + finiteOr(b.y, GROUND_LINE_Y)) * 0.5 - 18;
+      pushLight(candidates, camX, midX, midY, [0.46, 0.92, 1.0], 0.12, 0.82, 82);
     }
   }
 

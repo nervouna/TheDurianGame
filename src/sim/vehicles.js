@@ -24,6 +24,7 @@ import {
   damageEnemy,
   resetHeroFlail
 } from './combat.js';
+import { fireWokParryBeam, triggerNuclearEject } from './perks.js';
 import { isBossType } from './enemies.js';
 import {
   resetHeroAnim,
@@ -57,6 +58,9 @@ export function spawnVehicleEntity(def) {
     muzzleTimer: 0,
     hitFlash: 0,
     rider: null,
+    lastRider: null,
+    _slugMechApplied: hasPerk('slug_mechanic'),
+    _beamCd: 0,
     ejecting: false,
     ejectTimer: 0,
     anim: createVehicleAnimState(def.type)
@@ -73,9 +77,14 @@ export function ejectFromVehicle(p, detonate = true) {
   if (!v) return;
   p.vehicle = null;
   v.rider = null;
+  v.lastRider = p;
   p.vy = -275;
   p.onGround = false;
   p.invuln = 1.1;
+  if (detonate && hasPerk('slug_mechanic')) {
+    p.shield = Math.max(p.shield || 0, 35);
+    p.tempShieldTimer = 12.0;
+  }
   p.coyoteTimer = 0;
   p.jumpBufferTimer = 0;
   p.jumpBuffer = createJumpBufferState(COYOTE_TIME, JUMP_BUFFER_TIME);
@@ -207,6 +216,7 @@ export function updateMountedVehicle(p, dt, controls) {
   if (v.fireCd > 0) v.fireCd -= dt;
   if (v.mortarCd > 0) v.mortarCd -= dt;
   if (v.muzzleTimer > 0) v.muzzleTimer -= dt;
+  if (v._beamCd > 0) v._beamCd -= dt;
 
   const cosA = Math.cos(v.aimAngle);
   const sinA = Math.sin(v.aimAngle);
@@ -257,6 +267,10 @@ export function updateMountedVehicle(p, dt, controls) {
           sfx.deflect();
           addChromaPulse(0.35);
           spawnShockwave(b.x, b.y, 52, 0.22, '#ffd166', 0.4);
+          if (hasPerk('triple_deflect') && !(v._beamCd > 0)) {
+            fireWokParryBeam(p, b.y, p.facing >= 0 ? 1 : -1);
+            v._beamCd = 0.08;
+          }
         }
       }
     }
@@ -303,7 +317,11 @@ export function updateVehicles(dt) {
       v.ejectTimer -= dt;
       spawnParticles(v.x, v.y - 20, 2, ['#ff9f1c', '#495057'], 20, 70, -60, 3);
       if (v.ejectTimer <= 0) {
-        triggerExplosion(v.x, v.y, 96, 115);
+        if (hasPerk('slug_mechanic')) {
+          triggerNuclearEject(v, v.lastRider || G.hero);
+        } else {
+          triggerExplosion(v.x, v.y, 96, 115);
+        }
         G.vehicles.splice(i, 1);
       }
     }

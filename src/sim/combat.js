@@ -25,8 +25,13 @@ import {
 } from './bosses.js';
 import { createVerletChain, resetVerletChain, stepVerletChain } from './verlet_chain.js';
 import { applyCableImpulse } from './cables.js';
+import {
+  plantDurianPylon,
+  fireWokParryBeam,
+  spawnThermobaricEmbers
+} from './perks.js';
 
-function circleHitsEnemyOrPart(e, cx, cy, cr, bodyScale = 0.45) {
+export function circleHitsEnemyOrPart(e, cx, cy, cr, bodyScale = 0.45) {
   if (Math.hypot(e.x - cx, (e.y - e.h * 0.5) - cy) < cr + e.w * bodyScale) {
     return true;
   }
@@ -44,8 +49,9 @@ export function getBaseDamageBonus() {
   return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
 }
 
-export function triggerThermobaricCombo(gx, gy, baseRadius) {
-  const boost = hasPerk('thermobaric_master') ? 1.45 : 1.0;
+export function triggerThermobaricCombo(gx, gy, baseRadius, options = {}) {
+  const master = hasPerk('thermobaric_master');
+  const boost = master ? 1.45 : 1.0;
   const r = Math.round(baseRadius * 1.65 * boost);
   const dmg = Math.round(88 * boost * getBaseDamageBonus());
 
@@ -72,6 +78,10 @@ export function triggerThermobaricCombo(gx, gy, baseRadius) {
         isBlast: true
       });
     }
+  }
+
+  if (master && !options.fromEmber) {
+    spawnThermobaricEmbers(gx, gy - 14, 3);
   }
 }
 
@@ -574,9 +584,11 @@ export function checkFlailHits(p, f, variety, heavyMult = 1.0) {
             r: 4,
             dmg: 32,
             color: '#ffd166',
+            homing: true,
             life: 0.9
           });
         }
+        fireWokParryBeam(p, b.y, p.facing >= 0 ? 1 : -1);
       }
     }
   }
@@ -807,6 +819,10 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
           }
           if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 12, 44, 4.2);
           if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+          if (hasPerk('thunder_coil') && !f.hitSet.has('pylon_planted')) {
+            f.hitSet.add('pylon_planted');
+            plantDurianPylon(p, f.x, GROUND_Y);
+          }
         }
       }
 
@@ -892,7 +908,16 @@ export function updateHeroFlail(p, f, dt, attackJust, attackHeld) {
           G.shockwaves.push({ x: f.x, y: GROUND_Y, dir: -1, life: 0.48, maxLife: 0.48, color: variety.pulpColor });
           if (variety.bioGas) spawnBioGasCloud(f.x, GROUND_Y - 14, 54, 5.0);
           if (variety.fireSplash) spawnFirePool(f.x, GROUND_Y);
+          if (hasPerk('thunder_coil') && !f.hitSet.has('pylon_planted')) {
+            f.hitSet.add('pylon_planted');
+            plantDurianPylon(p, f.x, GROUND_Y);
+          }
         }
+      }
+
+      if (prog >= 0.5 && hasPerk('thunder_coil') && !f.hitSet.has('pylon_planted')) {
+        f.hitSet.add('pylon_planted');
+        plantDurianPylon(p, f.x, GROUND_Y);
       }
 
       checkFlailHits(p, f, variety, 1.78);
@@ -959,6 +984,30 @@ export function updateShockwaves(dt) {
 export function updateFriendlyProjectiles(dt) {
   for (let i = G.friendlyProjectiles.length - 1; i >= 0; i--) {
     const fp = G.friendlyProjectiles[i];
+    if (fp.homing && G.enemies.length > 0) {
+      let best = null;
+      let bestD = 260;
+      for (const e of G.enemies) {
+        if (e.hp <= 0) continue;
+        const d = Math.hypot(e.x - fp.x, (e.y - e.h * 0.5) - fp.y);
+        if (d < bestD) {
+          bestD = d;
+          best = e;
+        }
+      }
+      if (best) {
+        const speed = Math.hypot(fp.vx, fp.vy) || 320;
+        const desired = Math.atan2((best.y - best.h * 0.5) - fp.y, best.x - fp.x);
+        const cur = Math.atan2(fp.vy, fp.vx);
+        let diff = desired - cur;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turn = Math.max(-7.5 * dt, Math.min(7.5 * dt, diff));
+        const nextA = cur + turn;
+        fp.vx = Math.cos(nextA) * speed;
+        fp.vy = Math.sin(nextA) * speed;
+      }
+    }
     fp.x += fp.vx * dt;
     fp.y += fp.vy * dt;
     fp.life -= dt;
@@ -1028,6 +1077,38 @@ export function updateBombs(dt) {
     if (hitSomething) {
       if (bm.kind === 'mortar') {
         triggerExplosion(bm.x, bm.y, 76, 78 * getBaseDamageBonus());
+      } else if (bm.kind === 'ember_cluster') {
+        sfx.explosion(false);
+        spawnSNKExplosion(bm.x, bm.y - 8, 2, 10, 0.8, 'thermobaric');
+        spawnParticles(bm.x, bm.y - 6, 12, ['#ff9f1c', '#f72585', '#ffbe0b', '#ffffff'], 40, 160, 200, 2);
+        for (let gi = G.gasClouds.length - 1; gi >= 0; gi--) {
+          const g = G.gasClouds[gi];
+          if (Math.hypot(g.x - bm.x, g.y - bm.y) < g.radius + 36) {
+            const gx = g.x;
+            const gr = g.radius;
+            G.gasClouds.splice(gi, 1);
+            triggerThermobaricCombo(gx, GROUND_Y - 18, gr, { fromEmber: true });
+          }
+        }
+        for (const e of G.enemies) {
+          if (e.hp <= 0) continue;
+          if (circleHitsEnemyOrPart(e, bm.x, bm.y - 10, 48, 0.45)) {
+            e.burnTimer = 3.5;
+            damageEnemy(e, Math.round(36 * getBaseDamageBonus()), Math.sign(e.x - bm.x) || 1, true, {
+              hitX: bm.x,
+              hitY: bm.y - 10,
+              hitRadius: 48,
+              isBlast: true
+            });
+          }
+        }
+        G.firePools.push({
+          x: bm.x,
+          y: GROUND_Y,
+          width: 56,
+          life: 3.6,
+          tick: 0
+        });
       } else if (bm.kind === 'sambal_wok') {
         sfx.explosion(false);
         spawnDebris(bm.x, bm.y, 'wok', 1);

@@ -104,6 +104,10 @@ export const G = {
   lightningArcs: [],
   gasClouds: [],
   firePools: [],
+  pylons: [],
+  parryBeams: [],
+  vortexFields: [],
+  orbitals: [],
   bombs: [],
   pickups: [],
   particles: [],
@@ -153,6 +157,10 @@ export function clearStageArrays() {
   G.lightningArcs = [];
   G.gasClouds = [];
   G.firePools = [];
+  G.pylons = [];
+  G.parryBeams = [];
+  G.vortexFields = [];
+  G.orbitals = [];
   G.bombs = [];
   G.pickups = [];
   G.particles = [];

@@ -97,19 +97,19 @@ export const RUN_PERKS = [
   },
   {
     id: 'thermobaric_master',
-    name: '汕头街沼气爆燃学',
-    badge: 'BOOM!',
+    name: '汕头街毒火连环爆',
+    badge: 'INFERNO',
     durianIcon: 'redprawn',
     color: '#f72585',
-    desc: '【毒雾+火焰】触发的毒火连环爆威力与范围 +45%，每关额外补给 +2 副武器弹！'
+    desc: '毒火连环爆威力范围+45%，并溅射3枚火榴莲子母弹引燃连锁火海！'
   },
   {
     id: 'triple_deflect',
-    name: '八卦黑铁锅弹反',
-    badge: 'PARRY',
+    name: '八卦铁锅激光弹反',
+    badge: 'BEAM!',
     durianIcon: 'musang',
     color: '#ffd166',
-    desc: '大风车弹反外星子弹时，自动分裂成 3 发黄金追踪反击激光！'
+    desc: '弹反分裂3发追踪反击弹，并朝前方轰出贯通全屏的紫金铁锅激光！'
   },
   {
     id: 'thorny_shrapnel',
@@ -121,11 +121,11 @@ export const RUN_PERKS = [
   },
   {
     id: 'thunder_coil',
-    name: '黑刺高压生物电',
-    badge: 'VOLT!',
+    name: '黑刺高压电塔阵',
+    badge: 'VOLT+',
     durianIcon: 'blackthorn',
     color: '#fb923c',
-    desc: '任何品种榴莲每第 3 次命中必触发【黑刺连锁闪电】电击 3 名敌人！'
+    desc: '重击插地立起高达3座榴莲电塔，连成高压电弧网持续电晕敌军！'
   },
   {
     id: 'frost_heart',
@@ -169,11 +169,11 @@ export const RUN_PERKS = [
   },
   {
     id: 'slug_mechanic',
-    name: '花三轮金牌改装师',
-    badge: 'MECH+',
+    name: '核爆弃车改装师',
+    badge: 'NUKE+',
     durianIcon: 'blackthorn',
     color: '#ffbe0b',
-    desc: '所有武装载具装甲上限 +60%，加特林与迫击炮威力 +35%！'
+    desc: '载具甲+60%火力+35%，弃车自爆化作双环核爆菇云并赠娘惹护盾！'
   },
   {
     id: 'vampire_pulp',
@@ -182,6 +182,22 @@ export const RUN_PERKS = [
     durianIcon: 'bio',
     color: '#c084fc',
     desc: '连击数达 5 以上时，击杀敌人额外掉落 RM 金币并有几率爆果肉！'
+  },
+  {
+    id: 'orbit_satellites',
+    name: '双星榴莲卫星盾',
+    badge: 'ORBIT',
+    durianIcon: 'musang',
+    color: '#ffd166',
+    desc: '召唤2颗带刺发光榴莲卫星护体旋绕，自动撞伤敌军并击碎来袭飞弹！'
+  },
+  {
+    id: 'gravity_vortex',
+    name: '引力黑洞大风车',
+    badge: 'VORTEX',
+    durianIcon: 'bio',
+    color: '#c084fc',
+    desc: '大风车旋转卷起紫金引力旋涡吸聚敌军与子弹，蓄满或松手坍缩轰爆！'
   }
 ];
 

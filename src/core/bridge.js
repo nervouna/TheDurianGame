@@ -1,9 +1,10 @@
 import { W, G, setSeed as applySeed, resetRunClock } from './state.js';
 import { setInputOverride, resetInputState } from './input.js';
 import { FIXED_DT, stepFixed, resetLoop, getTelemetry } from './loop.js';
-import { HEROES } from '../progression.js';
+import { HEROES, RUN_PERKS } from '../progression.js';
 import { checkBossPhaseTransition } from '../sim/bosses.js';
 import { tryMountOrEjectVehicle } from '../sim/vehicles.js';
+import { getActiveSynergies, syncOrbitals } from '../sim/perks.js';
 import { resetHeroAnim } from '../render/animation.js';
 import {
   OFFSCREEN_WIDTH,
@@ -140,7 +141,12 @@ export function createInspectionBridge(loopCallbacks) {
       props: G.props.length,
       pows: G.pows.length,
       pickups: G.pickups.length,
-      runPerks: G.runPerks.map((p) => p.id)
+      pylons: G.pylons.length,
+      parryBeams: G.parryBeams.length,
+      vortexFields: G.vortexFields.length,
+      orbitals: G.orbitals.length,
+      runPerks: G.runPerks.map((p) => p.id),
+      activeSynergies: getActiveSynergies(G.runPerks).map((s) => s.id)
     };
   }
 
@@ -249,6 +255,41 @@ export function createInspectionBridge(loopCallbacks) {
     return getSnapshot();
   }
 
+  function grantPerk(id) {
+    const perk = RUN_PERKS.find((p) => p.id === id);
+    if (!perk) return null;
+    if (!G.runPerks.some((p) => p.id === id)) {
+      G.runPerks.push(perk);
+    }
+    if (id === 'nyonya_shield') {
+      if (G.hero && G.hero.shield < 30) G.hero.shield = 30;
+      if (G.coopHero && G.coopHero.shield < 30) G.coopHero.shield = 30;
+    }
+    if (id === 'thermobaric_master') {
+      if (G.hero) G.hero.bioBombs += 2;
+      if (G.coopHero) G.coopHero.bioBombs += 2;
+    }
+    if (id === 'slug_mechanic' && Array.isArray(G.vehicles)) {
+      for (const v of G.vehicles) {
+        if (v && !v._slugMechApplied) {
+          v._slugMechApplied = true;
+          v.maxHp = Math.round(v.maxHp * 1.6);
+          v.hp = Math.round(v.hp * 1.6);
+        }
+      }
+    }
+    if (id === 'orbit_satellites') {
+      syncOrbitals();
+    }
+    return {
+      ok: true,
+      id: perk.id,
+      name: perk.name,
+      runPerks: G.runPerks.map((p) => p.id),
+      activeSynergies: getActiveSynergies(G.runPerks).map((s) => s.id)
+    };
+  }
+
   function setInputState(overrides) {
     setInputOverride(overrides);
   }
@@ -307,6 +348,7 @@ export function createInspectionBridge(loopCallbacks) {
     jumpToBoss,
     jumpToVehicleCombat,
     setHeroX,
+    grantPerk,
     setInputState,
     clearInputState
   };
@@ -376,8 +418,35 @@ export function applyBootQueryParams(bridge, pipeline, renderFn) {
         applied = true;
       }
     }
+  }
+
+  const perksParam = params.get('perks');
+  if (perksParam && bridge && typeof bridge.grantPerk === 'function') {
+    const ids = perksParam
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const id of ids) {
+      if (bridge.grantPerk(id)) {
+        applied = true;
+      }
+    }
+    if (G.state === 'shop' && Array.isArray(G.perkDraftChoices) && G.perkDraftChoices.length > 0) {
+      const ownedIds = new Set(G.runPerks.map((p) => p.id));
+      const candidates = RUN_PERKS.filter(
+        (p) => !ownedIds.has(p.id) && !G.perkDraftChoices.some((c) => c.id === p.id)
+      );
+      for (let i = 0; i < G.perkDraftChoices.length; i++) {
+        if (ownedIds.has(G.perkDraftChoices[i].id) && candidates.length > 0) {
+          G.perkDraftChoices[i] = candidates.shift();
+        }
+      }
+    }
+  }
+
+  if (applied && bridge) {
     const stepParam = Number(params.get('step'));
-    if (applied && Number.isFinite(stepParam) && stepParam > 0) {
+    if (Number.isFinite(stepParam) && stepParam > 0) {
       bridge.stepFrames(Math.min(600, Math.floor(stepParam)));
     }
   }

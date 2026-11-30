@@ -12,12 +12,14 @@ import { DURIAN_ORDER, DURIAN_VARIETIES, CAMPAIGN_STAGES } from './world.js';
 import {
   HEROES,
   DIFFICULTIES,
+  RUN_PERKS,
   SHOP_ITEMS,
   META_UPGRADES,
   ACHIEVEMENTS,
   CODEX_ENTRIES,
   getUpgradeCost
 } from './progression.js';
+import { getActiveSynergies, getChoiceSynergies } from './sim/perks.js';
 
 const W = 512;
 const H = 288;
@@ -680,27 +682,63 @@ function drawKopitiamShopScreen(ctx, gs) {
   ctx.font = 'bold 13px "Noto Sans SC", monospace';
   ctx.fillText('阿伯茶室军火铺 · UNCLE LIM KOPITIAM ARMORY', 96, 32);
 
+  const activeSynergies = getActiveSynergies(gs.runPerks || []);
   ctx.fillStyle = '#a3e635';
   ctx.font = 'bold 9px "Noto Sans SC", monospace';
   ctx.fillText(
-    `钱包余额: RM ${gs.coins}  |  HP: ${Math.ceil(gs.hero.hp)}/${gs.hero.maxHp}  |  已激活秘传词条: ${gs.runPerks.length} 个`,
+    `钱包余额: RM ${gs.coins}  |  HP: ${Math.ceil(gs.hero.hp)}/${gs.hero.maxHp}  |  秘传词条: ${gs.runPerks.length}  |  组合神技: ${activeSynergies.length}`,
     96,
-    48
+    46
   );
+
+  if (activeSynergies.length > 0) {
+    let pillX = 96;
+    const pillY = 51;
+    for (const syn of activeSynergies) {
+      const label = `* ${syn.name}`;
+      const pillW = Math.max(58, label.length * 5 + 10);
+      if (pillX + pillW > 486) break;
+      pxRect(ctx, pillX, pillY, pillW, 12, '#140f1d');
+      pxRect(ctx, pillX, pillY, pillW, 1, syn.color);
+      pxRect(ctx, pillX, pillY, 2, 12, syn.color);
+      ctx.fillStyle = syn.color;
+      ctx.font = 'bold 7px monospace';
+      ctx.fillText(label, pillX + 5, pillY + 9);
+      pillX += pillW + 5;
+    }
+  } else {
+    pxRect(ctx, 96, 51, 146, 12, 'rgba(20, 15, 34, 0.9)');
+    ctx.fillStyle = '#8d99ae';
+    ctx.font = 'bold 7px "Noto Sans SC", monospace';
+    ctx.fillText('SYNERGY: 集齐配套词条解锁组合技', 100, 60);
+  }
 
   if (gs.perkDraftChoices && gs.perkDraftChoices.length > 0) {
     ctx.fillStyle = '#ffbe0b';
     ctx.font = 'bold 9px "Noto Sans SC", monospace';
-    ctx.fillText('阿伯免费请客！请先从下列 3 项【南洋秘传词条】选 1 项 ([A/D]选, [J/点击]领):', 96, 68);
+    ctx.fillText('阿伯免费请客！请先从下列 3 项【南洋秘传词条】选 1 项 ([A/D]选, [J/点击]领):', 96, 75);
 
     gs.perkDraftChoices.forEach((pk, idx) => {
       const sel = gs.shopIndex === idx;
       const cx0 = 28 + idx * 154;
       const cy0 = 84;
-      pxRect(ctx, cx0, cy0, 146, 154, sel ? 'rgba(163, 230, 53, 0.22)' : 'rgba(38, 30, 58, 0.95)');
-      pxRect(ctx, cx0, cy0, 146, 3, sel ? '#ffd166' : pk.color);
+      const choiceSyns = getChoiceSynergies(pk.id, gs.runPerks || []);
+      const primarySyn = choiceSyns[0] || null;
+      pxRect(
+        ctx,
+        cx0,
+        cy0,
+        146,
+        172,
+        sel ? 'rgba(163, 230, 53, 0.22)' : primarySyn ? 'rgba(52, 26, 72, 0.95)' : 'rgba(38, 30, 58, 0.95)'
+      );
+      pxRect(ctx, cx0, cy0, 146, 3, sel ? '#ffd166' : primarySyn ? primarySyn.color : pk.color);
+      if (primarySyn) {
+        ctx.strokeStyle = primarySyn.color;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx0 + 1, cy0 + 1, 144, 170);
+      }
 
-      // Spinning pixel Durian emblem + crisp ASCII badge!
       const vObj = DURIAN_VARIETIES[pk.durianIcon || 'musang'] || DURIAN_VARIETIES.musang;
       drawDurianBall(ctx, cx0 + 52, cy0 + 28, vObj, gs.time * 2.5 + idx, false);
       pxRect(ctx, cx0 + 70, cy0 + 19, 48, 16, '#140f1d');
@@ -711,18 +749,33 @@ function drawKopitiamShopScreen(ctx, gs) {
 
       ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
       ctx.font = 'bold 10px "Noto Sans SC", monospace';
-      ctx.fillText(`[${idx + 1}] ${pk.name}`, cx0 + 73, cy0 + 60);
+      ctx.fillText(`[${idx + 1}] ${pk.name}`, cx0 + 73, cy0 + 58);
 
       ctx.fillStyle = '#e9ecef';
       ctx.font = '8px "Noto Sans SC", monospace';
       const txt = pk.desc;
-      ctx.fillText(txt.slice(0, 15), cx0 + 73, cy0 + 84);
-      if (txt.length > 15) ctx.fillText(txt.slice(15, 30), cx0 + 73, cy0 + 98);
-      if (txt.length > 30) ctx.fillText(txt.slice(30, 46), cx0 + 73, cy0 + 112);
+      ctx.fillText(txt.slice(0, 15), cx0 + 73, cy0 + 78);
+      if (txt.length > 15) ctx.fillText(txt.slice(15, 30), cx0 + 73, cy0 + 91);
+      if (txt.length > 30) ctx.fillText(txt.slice(30, 46), cx0 + 73, cy0 + 104);
+
+      if (primarySyn) {
+        const partnerId = primarySyn.perks.find((id) => id !== pk.id);
+        const partnerDef = RUN_PERKS.find((p) => p.id === partnerId);
+        const flashSyn = Math.floor(gs.time * 6) % 2 === 0;
+        pxRect(ctx, cx0 + 6, cy0 + 114, 134, 32, 'rgba(14, 10, 26, 0.96)');
+        pxRect(ctx, cx0 + 6, cy0 + 114, 134, 2, primarySyn.color);
+        pxRect(ctx, cx0 + 6, cy0 + 114, 2, 32, primarySyn.color);
+        ctx.fillStyle = flashSyn ? '#ffd166' : primarySyn.color;
+        ctx.font = 'bold 8px monospace';
+        ctx.fillText(`SYNERGY: ${primarySyn.name}`, cx0 + 73, cy0 + 126);
+        ctx.fillStyle = '#bef264';
+        ctx.font = 'bold 7px "Noto Sans SC", monospace';
+        ctx.fillText(`+ ${partnerDef ? partnerDef.name : partnerId}`, cx0 + 73, cy0 + 139);
+      }
 
       ctx.fillStyle = sel ? '#a3e635' : '#8d99ae';
       ctx.font = 'bold 9px "Noto Sans SC", monospace';
-      ctx.fillText(sel ? '> 点击或按J免费习得!' : '免费三选一', cx0 + 73, cy0 + 140);
+      ctx.fillText(sel ? '> 点击或按J免费习得!' : '免费三选一', cx0 + 73, cy0 + 161);
     });
     ctx.textAlign = 'left';
     return;
@@ -730,11 +783,11 @@ function drawKopitiamShopScreen(ctx, gs) {
 
   ctx.fillStyle = '#caf0f8';
   ctx.font = '9px "Noto Sans SC", monospace';
-  ctx.fillText('选购补给与下关空投载具 ([W/S] 选商品, [J/左键] 购买, [Space/N] 出发下一战!):', 96, 66);
+  ctx.fillText('选购补给与下关空投载具 ([W/S] 选商品, [J/左键] 购买, [Space/N] 出发下一战!):', 96, 73);
 
   SHOP_ITEMS.forEach((it, idx) => {
     const sel = gs.shopIndex === idx;
-    const ry = 76 + idx * 27;
+    const ry = 80 + idx * 27;
     const canAfford = gs.coins >= it.cost;
     pxRect(ctx, 28, ry, 456, 24, sel ? 'rgba(255, 209, 102, 0.22)' : 'rgba(36, 28, 54, 0.9)');
     pxRect(ctx, 28, ry, 4, 24, sel ? '#ffd166' : it.color);

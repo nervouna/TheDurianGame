@@ -15,6 +15,7 @@ import {
   drawRuin
 } from '../sprites.js';
 import { drawCables } from '../sim/cables.js';
+import { drawPerkEffects } from '../sim/perks.js';
 import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
 import { drawHUD, drawOverlay } from '../ui.js';
 import { sfx } from '../audio.js';
@@ -376,7 +377,7 @@ function drawWorldEntities(ctx, art) {
 
   for (const bm of G.bombs) {
     const vStyle =
-      bm.kind === 'sambal_wok'
+      bm.kind === 'sambal_wok' || bm.kind === 'ember_cluster'
         ? DURIAN_VARIETIES.redprawn
         : bm.kind === 'teh_mug'
         ? DURIAN_VARIETIES.bamboo
@@ -385,6 +386,8 @@ function drawWorldEntities(ctx, art) {
         : DURIAN_VARIETIES.bio;
     drawDurianBall(ctx, bm.x, bm.y, vStyle, bm.rot, bm.kind === 'natural_durian');
   }
+
+  drawPerkEffects(ctx, G.time);
 
   for (const db of G.debrisList) {
     const dSpr = art.debris[db.kind] || art.debris.rivet;
