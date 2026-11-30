@@ -1,10 +1,11 @@
 import { G } from './core/state.js';
 import { initHDAssets } from './assets.js';
-import { bindInput } from './core/input.js';
+import { bindInput, setPhysicalInputHandler } from './core/input.js';
 import { startLoop } from './core/loop.js';
 import { createInspectionBridge, applyBootQueryParams } from './core/bridge.js';
 import { updateEffects } from './sim/props.js';
 import { updatePlaying } from './sim/player.js';
+import { updateAttractAI, handlePhysicalInput } from './sim/attract_ai.js';
 import {
   restartCurrentStage,
   initTitlePreview,
@@ -23,11 +24,13 @@ const canvas = typeof document !== 'undefined' ? document.getElementById('gameCa
 const pipeline = createRenderPipeline(canvas);
 
 initHDAssets();
+setPhysicalInputHandler(handlePhysicalInput);
 bindInput(canvas);
 initTitlePreview();
 
 const loopCallbacks = {
   updatePlaying,
+  updateAttract: updateAttractAI,
   updateEffects,
   handleMenus,
   onRestart: restartCurrentStage,

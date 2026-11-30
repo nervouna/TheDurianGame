@@ -21,6 +21,7 @@ import {
   initTitlePreview,
   openKopitiamShop
 } from '../sim/menus.js';
+import { startAttractDemo, stopAttractDemo } from '../sim/attract_ai.js';
 
 function getHeroSnapshot() {
   if (!G.hero) return null;
@@ -88,7 +89,8 @@ export function createInspectionBridge(loopCallbacks) {
       coins: G.coins,
       score: G.score,
       enemies: G.enemies.length,
-      vehicles: G.vehicles.length
+      vehicles: G.vehicles.length,
+      attractMode: Boolean(G.attractMode)
     };
   }
 
@@ -96,6 +98,8 @@ export function createInspectionBridge(loopCallbacks) {
     return {
       state: G.state,
       mode: G.mode,
+      attractMode: Boolean(G.attractMode),
+      titleIdleTimer: Number(G.titleIdleTimer) || 0,
       stageIndex: G.stageIndex,
       endlessWave: G.endlessWave,
       biome: G.currentBiome,
@@ -255,6 +259,23 @@ export function createInspectionBridge(loopCallbacks) {
     return getSnapshot();
   }
 
+  function startAttractMode() {
+    resetLoop();
+    startAttractDemo();
+    if (loopCallbacks.render) {
+      loopCallbacks.render();
+    }
+    return getSnapshot();
+  }
+
+  function stopAttractMode(returnToTitle = true) {
+    stopAttractDemo(returnToTitle);
+    if (loopCallbacks.render) {
+      loopCallbacks.render();
+    }
+    return getSnapshot();
+  }
+
   function grantPerk(id) {
     const perk = RUN_PERKS.find((p) => p.id === id);
     if (!perk) return null;
@@ -345,6 +366,8 @@ export function createInspectionBridge(loopCallbacks) {
     startBossRush,
     openShopPreview,
     openTitlePreview,
+    startAttractMode,
+    stopAttractMode,
     jumpToBoss,
     jumpToVehicleCombat,
     setHeroX,
@@ -356,6 +379,7 @@ export function createInspectionBridge(loopCallbacks) {
 
 const SCENE_HANDLERS = {
   title: (bridge) => bridge.openTitlePreview(),
+  attract: (bridge) => bridge.startAttractMode(),
   mission1: (bridge) => bridge.loadMission(0),
   mission2: (bridge) => bridge.loadMission(1),
   mission3: (bridge) => bridge.loadMission(2),

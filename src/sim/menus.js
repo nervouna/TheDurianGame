@@ -1,5 +1,5 @@
 import { G, clearStageArrays, resetRunClock, triggerAchievement, rng } from '../core/state.js';
-import { wasJustPressed, getMouseState } from '../core/input.js';
+import { wasJustPressed, getMouseState, hasActiveInput } from '../core/input.js';
 import {
   GROUND_Y,
   CAMPAIGN_STAGES,
@@ -28,10 +28,16 @@ import {
   createFlailFor,
   prepareHeroForStage
 } from './player.js';
+import {
+  startAttractDemo,
+  TITLE_ATTRACT_IDLE_SECONDS
+} from './attract_ai.js';
 
 export function startNewRun() {
   const chosenHero = HEROES[G.selectedHeroIdx] || HEROES[0];
   resetRunClock();
+  G.attractMode = false;
+  G.titleIdleTimer = 0;
   G.score = 0;
   G.combo = 0;
   G.comboTimer = 0;
@@ -196,6 +202,8 @@ export function restartCurrentStage() {
 export function initTitlePreview() {
   clearStageArrays();
   resetRunClock();
+  G.attractMode = false;
+  G.titleIdleTimer = 0;
   const built = buildCampaignStage(0);
   G.levelLength = built.meta.length;
   G.currentBiome = 'georgetown';
@@ -352,6 +360,7 @@ export function handleMenus(dt) {
       if (hovered >= 0 && hovered < 5) G.menuIndex = hovered;
     }
     if (confirm) {
+      G.titleIdleTimer = 0;
       sfx.menuConfirm();
       if (G.menuIndex === 0) {
         G.mode = 'campaign';
@@ -368,6 +377,15 @@ export function handleMenus(dt) {
       } else if (G.menuIndex === 4) {
         G.menuIndex = 0;
         G.state = 'codex';
+      }
+      return;
+    }
+    if (up || down || back || hasActiveInput()) {
+      G.titleIdleTimer = 0;
+    } else if (!G.attractMode) {
+      G.titleIdleTimer = (G.titleIdleTimer || 0) + dt;
+      if (G.titleIdleTimer >= TITLE_ATTRACT_IDLE_SECONDS - 1e-4) {
+        startAttractDemo();
       }
     }
   } else if (G.state === 'select') {

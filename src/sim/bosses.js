@@ -609,9 +609,11 @@ function finalizeEndlessBossKill(e) {
   spawnSNKExplosion(e.x, e.y, 8, 42, 1.35, 'thermobaric');
   spawnShockwave(e.x, e.y - 24, 190, 0.58, '#ffbe0b', 1.0);
   applyCableImpulse(e.x, e.y - 24, 240, 420);
-  G.save.stars += 2;
-  G.runStarsEarned += 2;
-  writeSaveData(G.save);
+  if (!G.attractMode) {
+    G.save.stars += 2;
+    G.runStarsEarned += 2;
+    writeSaveData(G.save);
+  }
   spawnPickup(e.x, GROUND_Y, 'mangosteen');
 }
 
@@ -685,11 +687,13 @@ export function handleBossVictory(e) {
     const bonusCoins = Math.round((45 + G.stageIndex * 15) * diff.rewardMult);
 
     G.coins += bonusCoins;
-    G.save.stars += stars;
-    G.runStarsEarned += stars;
-    G.save.highestStageCleared = Math.max(G.save.highestStageCleared || 0, G.stageIndex + 1);
-    G.save.totalScore += G.score;
-    writeSaveData(G.save);
+    if (!G.attractMode) {
+      G.save.stars += stars;
+      G.runStarsEarned += stars;
+      G.save.highestStageCleared = Math.max(G.save.highestStageCleared || 0, G.stageIndex + 1);
+      G.save.totalScore += G.score;
+      writeSaveData(G.save);
+    }
 
     G.lastClearCoins = bonusCoins;
     G.lastClearStars = stars;

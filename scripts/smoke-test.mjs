@@ -5,10 +5,19 @@
 // Kopitiam Shop Perk Draft + Purchase, Endless Waves 1 & 5, 5-Boss Rush, and Telemetry.
 
 function makeMockCanvas(width = 64, height = 64) {
+  const listeners = new Map();
   return {
     width,
     height,
-    addEventListener() {},
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(type, event = {}) {
+      for (const fn of listeners.get(type) || []) {
+        fn(event);
+      }
+    },
     getBoundingClientRect() {
       return { left: 0, top: 0, width, height };
     },
@@ -61,11 +70,22 @@ function readAchievements() {
   return JSON.parse(raw).achievements || {};
 }
 
+const windowListeners = new Map();
 if (!globalThis.window) {
   globalThis.window = {};
 }
 globalThis.window.AudioContext = null;
-globalThis.window.addEventListener = () => {};
+globalThis.window.addEventListener = (type, fn) => {
+  if (!windowListeners.has(type)) windowListeners.set(type, []);
+  windowListeners.get(type).push(fn);
+};
+globalThis.window.dispatchEvent = (type, event = {}) => {
+  for (const fn of windowListeners.get(type) || []) {
+    fn(event);
+  }
+};
+
+const mainGameCanvas = makeMockCanvas(512, 288);
 
 if (!globalThis.localStorage) {
   globalThis.localStorage = {
@@ -83,8 +103,8 @@ globalThis.document = {
   createElement() {
     return makeMockCanvas(64, 64);
   },
-  getElementById() {
-    return makeMockCanvas(512, 288);
+  getElementById(id) {
+    return id === 'gameCanvas' ? mainGameCanvas : makeMockCanvas(512, 288);
   }
 };
 
@@ -177,6 +197,7 @@ const {
   getChoiceSynergies
 } = await import('../src/sim/perks.js');
 const { applyBootQueryParams } = await import('../src/core/bridge.js');
+const { hasInputOverride } = await import('../src/core/input.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -197,6 +218,8 @@ const requiredMethods = [
   'jumpToBoss',
   'jumpToVehicleCombat',
   'openTitlePreview',
+  'startAttractMode',
+  'stopAttractMode',
   'grantPerk',
   'setInputState',
   'clearInputState'
@@ -3725,7 +3748,264 @@ function createMockAudioContext(sampleRate = 44100) {
     );
   }
 
+  // 21. M6.1 Live Arcade AI Attract Mode (8s title idle trigger, 60s+ crash-free combat, clean key/click handoff)
+  let attractSummary = null;
+  {
+    // 21a. Title idle timer resets on input and triggers Attract Mode at 8.0s (480 frames)
+    api.setSeed(6101);
+    const saveBeforeAttract = globalThis.localStorage.getItem('durian_slug_penang_save_v1');
+    const titleStart = api.openTitlePreview();
+    assert(
+      titleStart.state === 'title' && titleStart.attractMode === false && titleStart.titleIdleTimer === 0,
+      'Expected openTitlePreview to initialize idle timer at 0 with attractMode=false'
+    );
+
+    api.stepFrames(240);
+    assert(
+      G.state === 'title' && G.attractMode === false && G.titleIdleTimer >= 3.9 && G.titleIdleTimer < 4.1,
+      `Expected titleIdleTimer ~4.0s at 240 frames, got ${G.titleIdleTimer}`
+    );
+
+    // Physical key tap on title resets idle timer
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyW', preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyW' });
+    assert(
+      G.state === 'title' && G.attractMode === false && G.titleIdleTimer === 0,
+      `Expected physical key on title to reset titleIdleTimer to 0, got ${G.titleIdleTimer}`
+    );
+
+    api.stepFrames(479);
+    assert(
+      G.state === 'title' && G.attractMode === false,
+      `Expected Attract Mode NOT to trigger before 8.0s (479 frames), state=${G.state}`
+    );
+
+    api.stepFrames(1);
+    const autoSnap = api.getSnapshot();
+    assert(
+      autoSnap.state === 'playing' &&
+        autoSnap.attractMode === true &&
+        hasInputOverride() === true &&
+        autoSnap.runPerks.includes('orbit_satellites') &&
+        autoSnap.orbitals === 2,
+      `Expected 8.0s title idle to launch Attract Mode showcase: ${JSON.stringify(autoSnap)}`
+    );
+
+    // 21b. ?scene=attract boot query param launches Attract Mode immediately
+    const prevLoc = globalThis.window.location;
+    globalThis.window.location = { search: '?scene=attract&step=4' };
+    const attractBootApplied = applyBootQueryParams(api, null, null);
+    globalThis.window.location = prevLoc;
+    const attractBootSnap = api.getSnapshot();
+    assert(attractBootApplied === true, 'Expected ?scene=attract boot query to apply');
+    assert(
+      attractBootSnap.state === 'playing' && attractBootSnap.attractMode === true && hasInputOverride() === true,
+      `Expected ?scene=attract to start live Attract Mode: ${JSON.stringify(attractBootSnap)}`
+    );
+
+    // 21c. Verify Attract UI overlay renders DEMO PLAY — AI SHOWCASE and PRESS ANY KEY TO START
+    const attractTextSpy = [];
+    const baseAttractCtx = makeMockCanvas(1024, 576).getContext('2d');
+    const attractUiCtx = {
+      ...baseAttractCtx,
+      canvas: { width: 1024, height: 576 },
+      fillText(txt) {
+        attractTextSpy.push(String(txt));
+      }
+    };
+    renderUI(attractUiCtx, 1024, 576);
+    assert(
+      attractTextSpy.some((t) => t.includes('DEMO PLAY')),
+      `Expected Attract Mode overlay to render DEMO PLAY pill, saw=${JSON.stringify(attractTextSpy)}`
+    );
+    assert(
+      attractTextSpy.some((t) => t.includes('PRESS ANY KEY TO START')),
+      `Expected Attract Mode overlay to render PRESS ANY KEY TO START banner, saw=${JSON.stringify(attractTextSpy)}`
+    );
+
+    // 21d. Continuous 60+ second (3,660 frames) Attract Mode simulation
+    api.setSeed(6102);
+    api.startAttractMode();
+    const simStartMs = Date.now();
+    let maxHeroX = G.hero.x;
+    let maxScore = 0;
+    let maxCombo = 0;
+    let sawSwings = 0;
+    let sawDeflect = 0;
+    let sawVehicleMount = 0;
+    let sawVehicleEject = 0;
+    let sawThermobaric = 0;
+    let sawHeal = 0;
+    let prevSwingCount = G.hero.swingCount || 0;
+    let prevEatAnim = 0;
+    let wasMounted = false;
+    let prevExplosions = new Set();
+
+    for (let f = 0; f < 3660; f++) {
+      api.stepFrames(1);
+      assert(G.attractMode === true, `Attract Mode flag dropped unexpectedly at frame ${f}`);
+      assert(G.state !== 'gameover', `Attract Mode must never enter gameover (frame ${f})`);
+      assert(G.hero && Number.isFinite(G.hero.x) && Number.isFinite(G.hero.y) && Number.isFinite(G.hero.hp), `Non-finite hero state at frame ${f}`);
+      assert(Number.isFinite(G.camX) && Number.isFinite(G.score), `Non-finite camera/score at frame ${f}`);
+      for (const e of G.enemies) {
+        assert(Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.hp), `Non-finite enemy state at frame ${f}`);
+      }
+      for (const b of G.bullets) {
+        assert(Number.isFinite(b.x) && Number.isFinite(b.y), `Non-finite bullet state at frame ${f}`);
+        if (b.deflected) sawDeflect++;
+      }
+
+      if (G.hero.x > maxHeroX) maxHeroX = G.hero.x;
+      if (G.score > maxScore) maxScore = G.score;
+      if (G.combo > maxCombo) maxCombo = G.combo;
+
+      const curSwing = G.hero.swingCount || 0;
+      if (curSwing !== prevSwingCount) {
+        if (curSwing > prevSwingCount) sawSwings += curSwing - prevSwingCount;
+        prevSwingCount = curSwing;
+      }
+      if (G.hero.eatAnim > prevEatAnim + 0.1) {
+        sawHeal++;
+      }
+      prevEatAnim = G.hero.eatAnim;
+
+      if (G.hero.vehicle) {
+        sawVehicleMount++;
+        wasMounted = true;
+      } else if (wasMounted) {
+        sawVehicleEject++;
+        wasMounted = false;
+      }
+
+      for (const ex of G.explosions) {
+        if (ex.style === 'thermobaric' && !prevExplosions.has(ex)) {
+          prevExplosions.add(ex);
+          sawThermobaric++;
+        }
+      }
+    }
+
+    const runtimeMs = Date.now() - simStartMs;
+    assert(maxHeroX > 900, `Expected Attract AI to advance hero across Mission 1, maxHeroX=${maxHeroX}`);
+    assert(maxScore > 500, `Expected Attract AI to score combat kills, maxScore=${maxScore}`);
+    assert(sawSwings >= 8, `Expected Attract AI to execute multiple flail swings, sawSwings=${sawSwings}`);
+    assert(
+      sawDeflect > 0 || sawThermobaric > 0 || sawVehicleMount > 0,
+      `Expected Attract AI to showcase deflects/thermobaric/vehicles (deflect=${sawDeflect}, thermo=${sawThermobaric}, vehMount=${sawVehicleMount})`
+    );
+    assert(sawThermobaric > 0, `Expected Attract AI to ignite Thermobaric Blast, got ${sawThermobaric}`);
+    assert(sawVehicleMount > 0 && sawVehicleEject > 0, `Expected Attract AI to mount and eject Trishaw Slug (mount=${sawVehicleMount}, eject=${sawVehicleEject})`);
+
+    // Verify low-HP KeyL pulp heal & lethal damage gameover immunity in Attract Mode
+    G.hero.vehicle = null;
+    G.hero.hp = Math.max(1, Math.round(G.hero.maxHp * 0.4));
+    const hpBeforeHeal = G.hero.hp;
+    api.stepFrames(2);
+    assert(
+      G.hero.hp > hpBeforeHeal && G.hero.eatAnim > 0,
+      `Expected Attract AI to eat durian pulp via KeyL below 55% HP (${hpBeforeHeal} -> ${G.hero.hp})`
+    );
+    G.hero.invuln = 0;
+    G.hero.shield = 0;
+    hurtPlayer(G.hero, 9999);
+    assert(
+      G.state === 'playing' && G.attractMode === true && G.hero.hp > 0,
+      `Expected Attract Mode hurtPlayer never to enter gameover (state=${G.state}, hp=${G.hero.hp})`
+    );
+
+    // Verify snapshot JSON serializability
+    const endAttractSnap = JSON.parse(JSON.stringify(api.getSnapshot()));
+    assert(endAttractSnap.attractMode === true, 'Attract snapshot must retain attractMode=true');
+
+    // 21e. Clean handoff: physical key press or click exits to title AND consumes wakeup event
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyJ', repeat: false, preventDefault() {} });
+    const immediateHandoffSnap = api.getSnapshot();
+    assert(
+      immediateHandoffSnap.state === 'title' &&
+        immediateHandoffSnap.attractMode === false &&
+        immediateHandoffSnap.titleIdleTimer === 0 &&
+        hasInputOverride() === false,
+      `Expected KeyJ during Attract Mode to exit immediately to title: ${JSON.stringify(immediateHandoffSnap)}`
+    );
+    // OS auto-repeat while user holds wakeup key must not confirm title menu
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyJ', repeat: true, preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyJ' });
+    const handoffSnap = api.getSnapshot();
+    assert(
+      handoffSnap.state === 'title' &&
+        handoffSnap.attractMode === false &&
+        hasInputOverride() === false,
+      `Expected KeyJ wakeup event and repeat to be consumed without confirming menu: ${JSON.stringify(handoffSnap)}`
+    );
+
+    // Follow-up KeyJ on title cleanly enters hero select
+    tapKey('KeyJ', 1);
+    assert(api.getSnapshot().state === 'select', 'Expected subsequent KeyJ on title to enter select');
+
+    // Canvas pointer click also exits Attract Mode cleanly without clicking menu item
+    api.startAttractMode();
+    assert(G.attractMode === true && G.state === 'playing', 'Expected restart of Attract Mode');
+    mainGameCanvas.dispatchEvent('mousedown', { button: 0, preventDefault() {} });
+    api.stepFrames(1);
+    assert(
+      G.state === 'title' && G.attractMode === false && hasInputOverride() === false,
+      `Expected canvas pointer click to exit Attract Mode cleanly to title, got state=${G.state}`
+    );
+
+    // KeyV / KeyM / Escape during Attract Mode exit to title without cycling FX, muting, or pausing
+    api.setFxPreset('FULL');
+    const prevMuted = sfx.muted;
+    api.startAttractMode();
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyV', repeat: false, preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyV' });
+    assert(
+      G.state === 'title' && G.attractMode === false && api.getRenderInfo().preset === 'FULL',
+      `Expected KeyV during Attract Mode to exit cleanly without cycling FX preset (state=${G.state}, preset=${api.getRenderInfo().preset})`
+    );
+
+    api.startAttractMode();
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyM', repeat: false, preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyM' });
+    assert(
+      G.state === 'title' && G.attractMode === false && sfx.muted === prevMuted,
+      `Expected KeyM during Attract Mode to exit cleanly without toggling mute (state=${G.state}, muted=${sfx.muted})`
+    );
+
+    api.startAttractMode();
+    globalThis.window.dispatchEvent('keydown', { code: 'Escape', repeat: false, preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'Escape' });
+    assert(
+      G.state === 'title' && G.attractMode === false,
+      `Expected Escape during Attract Mode to exit cleanly to title without pausing (state=${G.state})`
+    );
+
+    // Verify localStorage save data was not polluted by Attract Mode
+    const saveAfterAttract = globalThis.localStorage.getItem('durian_slug_penang_save_v1');
+    assert(
+      saveAfterAttract === saveBeforeAttract,
+      'Expected Attract Mode not to mutate localStorage save data'
+    );
+
+    attractSummary = {
+      runtimeMs,
+      maxHeroX: Math.round(maxHeroX),
+      maxScore,
+      maxCombo,
+      sawSwings,
+      sawDeflect,
+      sawThermobaric,
+      sawVehicleMount,
+      sawVehicleEject,
+      sawHeal
+    };
+  }
+
   console.log(
-    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers, M5.2 game-feel polish & M5.3 6 transformative perks + Kopitiam synergies verified.`
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine, ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}), ${combinedStressSummary.seconds}s combined BGM+Foley/Voice (${combinedStressSummary.voices} voices, ${combinedStressSummary.cues} cues, ${combinedStressSummary.announcements} announcements, peak=${combinedStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${combinedStressSummary.buffers}), director camera, comic-slash boss intros, breakable boss parts, attack telegraphs, slow-mo finishers, M5.2 game-feel polish, M5.3 6 transformative perks + Kopitiam synergies & M6.1 Attract Mode (61s/3660f in ${attractSummary.runtimeMs}ms, maxX=${attractSummary.maxHeroX}, score=${attractSummary.maxScore}, combo=${attractSummary.maxCombo}, swings=${attractSummary.sawSwings}, deflects=${attractSummary.sawDeflect}, thermo=${attractSummary.sawThermobaric}, veh=${attractSummary.sawVehicleMount}/${attractSummary.sawVehicleEject}) verified.`
   );
 }
