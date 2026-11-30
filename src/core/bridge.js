@@ -5,6 +5,11 @@ import { HEROES } from '../progression.js';
 import { checkBossPhaseTransition } from '../sim/bosses.js';
 import { tryMountOrEjectVehicle } from '../sim/vehicles.js';
 import {
+  OFFSCREEN_WIDTH,
+  OFFSCREEN_HEIGHT,
+  normalizeFxPreset
+} from '../render/webgl_pipeline.js';
+import {
   startNewRun,
   loadCampaignMission,
   loadEndlessWave,
@@ -188,10 +193,38 @@ export function createInspectionBridge(loopCallbacks) {
     resetInputState();
   }
 
+  function getRenderInfo() {
+    const pipeline = loopCallbacks?.pipeline;
+    if (pipeline && typeof pipeline.getInfo === 'function') {
+      return pipeline.getInfo();
+    }
+    return {
+      backend: 'canvas2d',
+      preset: normalizeFxPreset(G.fxPreset, 'FULL'),
+      width: OFFSCREEN_WIDTH,
+      height: OFFSCREEN_HEIGHT,
+      webglAvailable: false
+    };
+  }
+
+  function setFxPreset(preset) {
+    const pipeline = loopCallbacks?.pipeline;
+    const applied =
+      pipeline && typeof pipeline.setPreset === 'function'
+        ? pipeline.setPreset(preset)
+        : (G.fxPreset = normalizeFxPreset(preset, G.fxPreset || 'FULL'));
+    if (loopCallbacks?.render) {
+      loopCallbacks.render();
+    }
+    return applied;
+  }
+
   return {
     getState,
     getSnapshot,
     getTelemetry,
+    getRenderInfo,
+    setFxPreset,
     setSeed,
     stepFrames,
     loadMission,
@@ -205,4 +238,68 @@ export function createInspectionBridge(loopCallbacks) {
     setInputState,
     clearInputState
   };
+}
+
+const SCENE_HANDLERS = {
+  title: (bridge) => bridge.openTitlePreview(),
+  mission1: (bridge) => bridge.loadMission(0),
+  mission2: (bridge) => bridge.loadMission(1),
+  mission3: (bridge) => bridge.loadMission(2),
+  mission4: (bridge) => bridge.loadMission(3),
+  mission5: (bridge) => bridge.loadMission(4),
+  jetty: (bridge) => {
+    bridge.loadMission(0);
+    for (const w of G.waves) {
+      if (w.triggerX < 2360 || w.isBossWave) w.spawned = true;
+    }
+    bridge.setHeroX(2580);
+    bridge.stepFrames(1);
+  },
+  ferry: (bridge) => {
+    bridge.loadMission(3);
+    bridge.setHeroX(220);
+    bridge.stepFrames(1);
+  },
+  boss1: (bridge) => bridge.jumpToBoss(0),
+  boss2: (bridge) => bridge.jumpToBoss(1),
+  boss3: (bridge) => bridge.jumpToBoss(2),
+  boss4: (bridge) => bridge.jumpToBoss(3),
+  boss5: (bridge) => bridge.jumpToBoss(4),
+  shop: (bridge) => bridge.openShopPreview(),
+  vehicle: (bridge) => bridge.jumpToVehicleCombat(0),
+  endless: (bridge) => bridge.startEndless(1),
+  bossrush: (bridge) => bridge.startBossRush(0)
+};
+
+export function applyBootQueryParams(bridge, pipeline, renderFn) {
+  if (typeof window === 'undefined' || !window.location || !window.location.search) {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  let applied = false;
+
+  const fx = params.get('fx');
+  if (fx) {
+    if (bridge && typeof bridge.setFxPreset === 'function') {
+      bridge.setFxPreset(fx);
+      applied = true;
+    } else if (pipeline && typeof pipeline.setPreset === 'function') {
+      pipeline.setPreset(fx);
+      applied = true;
+    }
+  }
+
+  const scene = params.get('scene');
+  if (scene && bridge) {
+    const handler = SCENE_HANDLERS[scene.trim().toLowerCase()];
+    if (handler) {
+      handler(bridge);
+      applied = true;
+    }
+  }
+
+  if (applied && typeof renderFn === 'function') {
+    renderFn();
+  }
+  return applied;
 }

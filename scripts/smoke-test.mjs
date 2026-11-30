@@ -12,7 +12,8 @@ function makeMockCanvas(width = 64, height = 64) {
     getBoundingClientRect() {
       return { left: 0, top: 0, width, height };
     },
-    getContext() {
+    getContext(type) {
+      if (type === 'webgl2') return null;
       return {
         imageSmoothingEnabled: false,
         fillStyle: '',
@@ -27,6 +28,7 @@ function makeMockCanvas(width = 64, height = 64) {
         translate() {},
         scale() {},
         rotate() {},
+        clearRect() {},
         fillRect() {},
         strokeRect() {},
         fillText() {},
@@ -108,6 +110,8 @@ const requiredMethods = [
   'stepFrames',
   'getSnapshot',
   'getTelemetry',
+  'getRenderInfo',
+  'setFxPreset',
   'jumpToBoss',
   'jumpToVehicleCombat',
   'openTitlePreview',
@@ -315,10 +319,42 @@ assert(typeof tel.frameTimeMs === 'number' && Number.isFinite(tel.frameTimeMs) &
 assert(tel.timeScale === 1, `Expected timeScale === 1, got ${tel.timeScale}`);
 assert(typeof tel.hitstop === 'number' && Number.isFinite(tel.hitstop) && tel.hitstop >= 0, `Invalid hitstop: ${tel.hitstop}`);
 
+// 10. WebGL2 Fallback Render Pipeline & FX Presets
+const renderInfoInit = api.getRenderInfo();
+assert(
+  renderInfoInit && renderInfoInit.backend === 'canvas2d',
+  `Expected headless canvas2d fallback backend, got ${renderInfoInit?.backend}`
+);
+assert(
+  renderInfoInit.webglAvailable === false,
+  `Expected webglAvailable === false in headless Node, got ${renderInfoInit.webglAvailable}`
+);
+assert(
+  renderInfoInit.preset === 'FULL',
+  `Expected default FX preset FULL, got ${renderInfoInit.preset}`
+);
+assert(
+  typeof renderInfoInit.width === 'number' &&
+    renderInfoInit.width > 0 &&
+    typeof renderInfoInit.height === 'number' &&
+    renderInfoInit.height > 0,
+  `Invalid render dimensions: ${renderInfoInit.width}x${renderInfoInit.height}`
+);
+
+for (const preset of ['CLEAN', 'RAW', 'FULL']) {
+  const applied = api.setFxPreset(preset);
+  const info = api.getRenderInfo();
+  assert(
+    applied === preset && info.preset === preset,
+    `Failed to switch FX preset to ${preset} (applied=${applied}, info=${info.preset})`
+  );
+  api.stepFrames(1);
+}
+
 // Verify JSON serializability of getSnapshot()
 const serialized = JSON.parse(JSON.stringify(api.getSnapshot()));
 assert(serialized && typeof serialized === 'object', 'Snapshot must be JSON-serializable');
 
 console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry verified.`
+  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback & FX presets verified.`
 );

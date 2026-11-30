@@ -1,7 +1,8 @@
+import { G } from './core/state.js';
 import { initHDAssets } from './assets.js';
 import { bindInput } from './core/input.js';
 import { startLoop } from './core/loop.js';
-import { createInspectionBridge } from './core/bridge.js';
+import { createInspectionBridge, applyBootQueryParams } from './core/bridge.js';
 import { updateEffects } from './sim/props.js';
 import { updatePlaying } from './sim/player.js';
 import {
@@ -9,13 +10,11 @@ import {
   initTitlePreview,
   handleMenus
 } from './sim/menus.js';
-import { renderGame } from './render/renderer.js';
+import { renderScene, renderUI } from './render/renderer.js';
+import { createRenderPipeline } from './render/webgl_pipeline.js';
 
 const canvas = typeof document !== 'undefined' ? document.getElementById('gameCanvas') : null;
-const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-if (ctx) {
-  ctx.imageSmoothingEnabled = false;
-}
+const pipeline = createRenderPipeline(canvas);
 
 initHDAssets();
 bindInput(canvas);
@@ -26,15 +25,34 @@ const loopCallbacks = {
   updateEffects,
   handleMenus,
   onRestart: restartCurrentStage,
+  pipeline,
   render: () => {
-    if (ctx && canvas) {
-      renderGame(ctx, canvas.width, canvas.height);
+    if (pipeline.sceneCtx) {
+      const sceneW = pipeline.sceneCanvas ? pipeline.sceneCanvas.width : canvas?.width;
+      const sceneH = pipeline.sceneCanvas ? pipeline.sceneCanvas.height : canvas?.height;
+      renderScene(pipeline.sceneCtx, sceneW, sceneH);
     }
+    if (pipeline.uiCtx) {
+      const uiW = pipeline.uiCanvas ? pipeline.uiCanvas.width : canvas?.width;
+      const uiH = pipeline.uiCanvas ? pipeline.uiCanvas.height : canvas?.height;
+      if (pipeline.uiCtx !== pipeline.sceneCtx && typeof pipeline.uiCtx.clearRect === 'function') {
+        pipeline.uiCtx.clearRect(0, 0, uiW || 1024, uiH || 576);
+      }
+      renderUI(pipeline.uiCtx, uiW, uiH);
+    }
+    pipeline.present({
+      time: G.time,
+      camX: G.camX,
+      biome: G.currentBiome
+    });
   }
 };
 
+const bridge = createInspectionBridge(loopCallbacks);
+applyBootQueryParams(bridge, pipeline, loopCallbacks.render);
+
 if (typeof window !== 'undefined') {
-  window.__DURIAN_GAME__ = createInspectionBridge(loopCallbacks);
+  window.__DURIAN_GAME__ = bridge;
 }
 
 startLoop(loopCallbacks);
