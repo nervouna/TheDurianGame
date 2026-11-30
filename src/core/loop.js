@@ -89,6 +89,43 @@ export function updateCamera(dt) {
   }
 }
 
+function computeAdaptiveBgmState() {
+  const hero = G.hero;
+  const coop = G.coopHero;
+  const overheat = Boolean(
+    (hero && hero.overheatTimer > 0) || (coop && coop.overheatTimer > 0)
+  );
+  const activeHero =
+    hero && hero.hp > 0 ? hero : coop && coop.hp > 0 ? coop : null;
+  const criticalHp = Boolean(
+    G.state === 'playing' &&
+    activeHero &&
+    activeHero.maxHp > 0 &&
+    activeHero.hp / activeHero.maxHp <= 0.25
+  );
+
+  let bossPhase = 0;
+  if (G.bossRef && G.bossRef.hp > 0) {
+    const bossMax = G.bossRef.maxHp > 0 ? G.bossRef.maxHp : 1;
+    const bossRatio = G.bossRef.hp / bossMax;
+    if (bossRatio <= 0.25) {
+      bossPhase = 3;
+    } else if (bossRatio < 0.5 || G.bossRef.emperorMutatedAnnounced) {
+      bossPhase = 2;
+    } else {
+      bossPhase = 1;
+    }
+  }
+
+  return {
+    combo: G.combo || 0,
+    overheat,
+    bossPhase,
+    paused: G.state === 'paused',
+    criticalHp
+  };
+}
+
 function executeFixedTick(callbacks) {
   pollInput();
 
@@ -96,6 +133,9 @@ function executeFixedTick(callbacks) {
   const simDt = FIXED_DT * scale;
 
   G.time += FIXED_DT;
+  if (typeof sfx.bgm.setAdaptiveState === 'function') {
+    sfx.bgm.setAdaptiveState(computeAdaptiveBgmState());
+  }
   sfx.bgm.update(FIXED_DT);
   updateShake(FIXED_DT);
   updateChromaPulse(FIXED_DT);

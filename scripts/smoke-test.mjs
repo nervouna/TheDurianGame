@@ -155,6 +155,14 @@ const {
   MUFFLE_CLOSED_HZ,
   createDSPSynth
 } = await import('../src/audio/dsp_synth.js');
+const {
+  AdaptiveBGM,
+  TRACKS,
+  TRACK_NAMES,
+  STEPS_PER_TRACK
+} = await import('../src/audio/adaptive_bgm.js');
+const { ArcadeBGM } = await import('../src/bgm.js');
+const { sfx } = await import('../src/audio.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -1738,246 +1746,263 @@ function assertValidCables(cables, label) {
   drawRuin(mockCtx, { x: 200, y: GROUND_Y, type: 'hawker_cart', life: 12, maxLife: 18 }, 1.25);
 }
 
+function createMockAudioParam(initialValue = 0, label = 'param', maxLimit = Infinity) {
+  return {
+    value: initialValue,
+    _lastVal: initialValue,
+    _lastTime: -1,
+    events: [],
+    setValueAtTime(val, time) {
+      if (!Number.isFinite(val) || !Number.isFinite(time)) {
+        throw new TypeError(`${label}.setValueAtTime received non-finite args: ${val}, ${time}`);
+      }
+      if (val > maxLimit) {
+        throw new RangeError(`${label}.setValueAtTime exceeds limit ${maxLimit}: ${val}`);
+      }
+      this.value = val;
+      this._lastVal = val;
+      this._lastTime = time;
+      this.events.push({ op: 'setValueAtTime', val, time });
+    },
+    exponentialRampToValueAtTime(val, endTime) {
+      if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
+        throw new TypeError(`${label}.exponentialRampToValueAtTime non-finite args: ${val}, ${endTime}`);
+      }
+      if (val <= 0) {
+        throw new RangeError(`${label}.exponentialRampToValueAtTime requires positive target, got ${val}`);
+      }
+      if (this._lastVal <= 0) {
+        throw new RangeError(`${label}.exponentialRampToValueAtTime cannot ramp from non-positive ${this._lastVal}`);
+      }
+      if (endTime < this._lastTime) {
+        throw new RangeError(`${label}.exponentialRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
+      }
+      if (val > maxLimit) {
+        throw new RangeError(`${label}.exponentialRampToValueAtTime exceeds limit ${maxLimit}: ${val}`);
+      }
+      this.value = val;
+      this._lastVal = val;
+      this._lastTime = endTime;
+      this.events.push({ op: 'exponentialRampToValueAtTime', val, endTime });
+    },
+    linearRampToValueAtTime(val, endTime) {
+      if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
+        throw new TypeError(`${label}.linearRampToValueAtTime non-finite args: ${val}, ${endTime}`);
+      }
+      if (endTime < this._lastTime) {
+        throw new RangeError(`${label}.linearRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
+      }
+      this.value = val;
+      this._lastVal = val;
+      this._lastTime = endTime;
+      this.events.push({ op: 'linearRampToValueAtTime', val, endTime });
+    },
+    setTargetAtTime(target, startTime, timeConstant) {
+      if (!Number.isFinite(target) || !Number.isFinite(startTime) || !Number.isFinite(timeConstant)) {
+        throw new TypeError(`${label}.setTargetAtTime non-finite args`);
+      }
+      if (timeConstant <= 0) {
+        throw new RangeError(`${label}.setTargetAtTime requires timeConstant > 0, got ${timeConstant}`);
+      }
+      if (target < 0 || target > maxLimit) {
+        throw new RangeError(`${label}.setTargetAtTime target out of range [0, ${maxLimit}]: ${target}`);
+      }
+      this.value = target;
+      this._lastVal = target;
+      this._lastTime = startTime;
+      this.events.push({ op: 'setTargetAtTime', target, startTime, timeConstant });
+    },
+    cancelScheduledValues(startTime) {
+      if (!Number.isFinite(startTime)) {
+        throw new TypeError(`${label}.cancelScheduledValues non-finite startTime`);
+      }
+      this.events.push({ op: 'cancelScheduledValues', startTime });
+    }
+  };
+}
+
+function createMockAudioContext() {
+  const ctx = {
+    sampleRate: 44100,
+    currentTime: 0,
+    state: 'running',
+    destination: { kind: 'destination' },
+    bufferCreateCalls: 0,
+    createdNodes: [],
+    sources: [],
+    _pendingSources: [],
+    _syncedSourceIdx: 0,
+    resumeCalled: 0,
+    async resume() {
+      ctx.resumeCalled += 1;
+      ctx.state = 'running';
+    },
+    createBuffer(channels, length, sampleRate) {
+      ctx.bufferCreateCalls += 1;
+      const channelData = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        duration: length / sampleRate,
+        getChannelData(idx) {
+          return channelData[idx];
+        }
+      };
+    },
+    _trackNode(node) {
+      ctx.createdNodes.push(node);
+      return node;
+    },
+    _baseNode(kind) {
+      const node = {
+        kind,
+        connections: [],
+        disconnected: false,
+        connect(target, outIdx = 0, inIdx = 0) {
+          node.connections.push({ target, outIdx, inIdx });
+          return target;
+        },
+        disconnect() {
+          node.connections.length = 0;
+          node.disconnected = true;
+        }
+      };
+      return ctx._trackNode(node);
+    },
+    createGain() {
+      const node = ctx._baseNode('gain');
+      node.gain = createMockAudioParam(1, 'gain');
+      return node;
+    },
+    createBiquadFilter() {
+      const node = ctx._baseNode('biquadFilter');
+      node.type = 'lowpass';
+      node.frequency = createMockAudioParam(350, 'frequency', ctx.sampleRate * 0.495);
+      node.Q = createMockAudioParam(1, 'Q', 1000);
+      return node;
+    },
+    createDynamicsCompressor() {
+      const node = ctx._baseNode('dynamicsCompressor');
+      node.threshold = createMockAudioParam(-24, 'threshold', 0);
+      node.knee = createMockAudioParam(30, 'knee', 40);
+      node.ratio = createMockAudioParam(12, 'ratio', 20);
+      node.attack = createMockAudioParam(0.003, 'attack', 1);
+      node.release = createMockAudioParam(0.25, 'release', 1);
+      return node;
+    },
+    createDelay(maxDelayTime = 1.0) {
+      const node = ctx._baseNode('delay');
+      node.maxDelayTime = maxDelayTime;
+      node.delayTime = createMockAudioParam(0, 'delayTime', maxDelayTime);
+      return node;
+    },
+    createChannelMerger(numberOfInputs = 6) {
+      const node = ctx._baseNode('channelMerger');
+      node.numberOfInputs = numberOfInputs;
+      return node;
+    },
+    createConvolver() {
+      const node = ctx._baseNode('convolver');
+      node.normalize = true;
+      node.buffer = null;
+      return node;
+    },
+    createWaveShaper() {
+      const node = ctx._baseNode('waveShaper');
+      node.curve = null;
+      node.oversample = 'none';
+      return node;
+    },
+    createStereoPanner() {
+      const node = ctx._baseNode('stereoPanner');
+      node.pan = createMockAudioParam(0, 'pan', 1);
+      return node;
+    },
+    createOscillator() {
+      const node = ctx._baseNode('oscillator');
+      node.type = 'sine';
+      node.frequency = createMockAudioParam(440, 'osc.frequency', ctx.sampleRate * 0.495);
+      node.started = false;
+      node.stopped = false;
+      node.startTime = null;
+      node.stopTime = null;
+      node.onended = null;
+      node.start = (when = 0) => {
+        node.started = true;
+        node.startTime = when;
+      };
+      node.stop = (when = 0) => {
+        node.stopped = true;
+        node.stopTime = when;
+      };
+      ctx.sources.push(node);
+      ctx._pendingSources.push(node);
+      ctx._syncedSourceIdx = ctx.sources.length;
+      return node;
+    },
+    createBufferSource() {
+      const node = ctx._baseNode('bufferSource');
+      node.buffer = null;
+      node.loop = false;
+      node.started = false;
+      node.stopped = false;
+      node.startTime = null;
+      node.stopTime = null;
+      node.onended = null;
+      node.start = (when = 0, offset = 0) => {
+        assert(node.buffer && node.buffer.duration > 0, 'BufferSource started without valid cached buffer');
+        assert(offset >= 0 && offset < node.buffer.duration, `Invalid buffer start offset ${offset}`);
+        node.started = true;
+        node.startTime = when;
+      };
+      node.stop = (when = 0) => {
+        node.stopped = true;
+        node.stopTime = when;
+      };
+      ctx.sources.push(node);
+      ctx._pendingSources.push(node);
+      ctx._syncedSourceIdx = ctx.sources.length;
+      return node;
+    },
+    _syncPendingSources() {
+      while (ctx._syncedSourceIdx < ctx.sources.length) {
+        ctx._pendingSources.push(ctx.sources[ctx._syncedSourceIdx++]);
+      }
+    },
+    advanceTo(targetTime) {
+      ctx._syncPendingSources();
+      ctx.currentTime = Math.max(ctx.currentTime, targetTime);
+      let writeIdx = 0;
+      for (let i = 0; i < ctx._pendingSources.length; i++) {
+        const src = ctx._pendingSources[i];
+        if (src.started && !src._endedFired && src.stopTime !== null && src.stopTime <= ctx.currentTime) {
+          src._endedFired = true;
+          if (typeof src.onended === 'function') {
+            src.onended();
+          }
+        } else if (!src._endedFired) {
+          ctx._pendingSources[writeIdx++] = src;
+        }
+      }
+      ctx._pendingSources.length = writeIdx;
+    },
+    flushAllSources() {
+      ctx._syncPendingSources();
+      let maxStop = ctx.currentTime + 0.05;
+      for (const src of ctx._pendingSources) {
+        if (src.stopTime !== null && src.stopTime > maxStop) {
+          maxStop = src.stopTime;
+        }
+      }
+      ctx.advanceTo(maxStop + 0.05);
+    }
+  };
+  return ctx;
+}
+
 // 15. DSPSynth Web Audio DSP Engine, Cached Buffers, Voice Ceiling & Leak-Free Disposal
 {
-  function createMockAudioParam(initialValue = 0, label = 'param', maxLimit = Infinity) {
-    return {
-      value: initialValue,
-      _lastVal: initialValue,
-      _lastTime: -1,
-      events: [],
-      setValueAtTime(val, time) {
-        if (!Number.isFinite(val) || !Number.isFinite(time)) {
-          throw new TypeError(`${label}.setValueAtTime received non-finite args: ${val}, ${time}`);
-        }
-        if (val > maxLimit) {
-          throw new RangeError(`${label}.setValueAtTime exceeds limit ${maxLimit}: ${val}`);
-        }
-        this.value = val;
-        this._lastVal = val;
-        this._lastTime = time;
-        this.events.push({ op: 'setValueAtTime', val, time });
-      },
-      exponentialRampToValueAtTime(val, endTime) {
-        if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
-          throw new TypeError(`${label}.exponentialRampToValueAtTime non-finite args: ${val}, ${endTime}`);
-        }
-        if (val <= 0) {
-          throw new RangeError(`${label}.exponentialRampToValueAtTime requires positive target, got ${val}`);
-        }
-        if (this._lastVal <= 0) {
-          throw new RangeError(`${label}.exponentialRampToValueAtTime cannot ramp from non-positive ${this._lastVal}`);
-        }
-        if (endTime < this._lastTime) {
-          throw new RangeError(`${label}.exponentialRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
-        }
-        if (val > maxLimit) {
-          throw new RangeError(`${label}.exponentialRampToValueAtTime exceeds limit ${maxLimit}: ${val}`);
-        }
-        this.value = val;
-        this._lastVal = val;
-        this._lastTime = endTime;
-        this.events.push({ op: 'exponentialRampToValueAtTime', val, endTime });
-      },
-      linearRampToValueAtTime(val, endTime) {
-        if (!Number.isFinite(val) || !Number.isFinite(endTime)) {
-          throw new TypeError(`${label}.linearRampToValueAtTime non-finite args: ${val}, ${endTime}`);
-        }
-        if (endTime < this._lastTime) {
-          throw new RangeError(`${label}.linearRampToValueAtTime non-monotonic time ${endTime} < ${this._lastTime}`);
-        }
-        this.value = val;
-        this._lastVal = val;
-        this._lastTime = endTime;
-        this.events.push({ op: 'linearRampToValueAtTime', val, endTime });
-      },
-      setTargetAtTime(target, startTime, timeConstant) {
-        if (!Number.isFinite(target) || !Number.isFinite(startTime) || !Number.isFinite(timeConstant)) {
-          throw new TypeError(`${label}.setTargetAtTime non-finite args`);
-        }
-        if (timeConstant <= 0) {
-          throw new RangeError(`${label}.setTargetAtTime requires timeConstant > 0, got ${timeConstant}`);
-        }
-        if (target < 0 || target > maxLimit) {
-          throw new RangeError(`${label}.setTargetAtTime target out of range [0, ${maxLimit}]: ${target}`);
-        }
-        this.value = target;
-        this._lastVal = target;
-        this._lastTime = startTime;
-        this.events.push({ op: 'setTargetAtTime', target, startTime, timeConstant });
-      },
-      cancelScheduledValues(startTime) {
-        if (!Number.isFinite(startTime)) {
-          throw new TypeError(`${label}.cancelScheduledValues non-finite startTime`);
-        }
-        this.events.push({ op: 'cancelScheduledValues', startTime });
-      }
-    };
-  }
-
-  function createMockAudioContext() {
-    const ctx = {
-      sampleRate: 44100,
-      currentTime: 0,
-      state: 'running',
-      destination: { kind: 'destination' },
-      bufferCreateCalls: 0,
-      createdNodes: [],
-      sources: [],
-      resumeCalled: 0,
-      async resume() {
-        ctx.resumeCalled += 1;
-        ctx.state = 'running';
-      },
-      createBuffer(channels, length, sampleRate) {
-        ctx.bufferCreateCalls += 1;
-        const channelData = Array.from({ length: channels }, () => new Float32Array(length));
-        return {
-          numberOfChannels: channels,
-          length,
-          sampleRate,
-          duration: length / sampleRate,
-          getChannelData(idx) {
-            return channelData[idx];
-          }
-        };
-      },
-      _trackNode(node) {
-        ctx.createdNodes.push(node);
-        return node;
-      },
-      _baseNode(kind) {
-        const node = {
-          kind,
-          connections: [],
-          disconnected: false,
-          connect(target, outIdx = 0, inIdx = 0) {
-            node.connections.push({ target, outIdx, inIdx });
-            return target;
-          },
-          disconnect() {
-            node.connections.length = 0;
-            node.disconnected = true;
-          }
-        };
-        return ctx._trackNode(node);
-      },
-      createGain() {
-        const node = ctx._baseNode('gain');
-        node.gain = createMockAudioParam(1, 'gain');
-        return node;
-      },
-      createBiquadFilter() {
-        const node = ctx._baseNode('biquadFilter');
-        node.type = 'lowpass';
-        node.frequency = createMockAudioParam(350, 'frequency', ctx.sampleRate * 0.495);
-        node.Q = createMockAudioParam(1, 'Q', 1000);
-        return node;
-      },
-      createDynamicsCompressor() {
-        const node = ctx._baseNode('dynamicsCompressor');
-        node.threshold = createMockAudioParam(-24, 'threshold', 0);
-        node.knee = createMockAudioParam(30, 'knee', 40);
-        node.ratio = createMockAudioParam(12, 'ratio', 20);
-        node.attack = createMockAudioParam(0.003, 'attack', 1);
-        node.release = createMockAudioParam(0.25, 'release', 1);
-        return node;
-      },
-      createDelay(maxDelayTime = 1.0) {
-        const node = ctx._baseNode('delay');
-        node.maxDelayTime = maxDelayTime;
-        node.delayTime = createMockAudioParam(0, 'delayTime', maxDelayTime);
-        return node;
-      },
-      createChannelMerger(numberOfInputs = 6) {
-        const node = ctx._baseNode('channelMerger');
-        node.numberOfInputs = numberOfInputs;
-        return node;
-      },
-      createConvolver() {
-        const node = ctx._baseNode('convolver');
-        node.normalize = true;
-        node.buffer = null;
-        return node;
-      },
-      createWaveShaper() {
-        const node = ctx._baseNode('waveShaper');
-        node.curve = null;
-        node.oversample = 'none';
-        return node;
-      },
-      createStereoPanner() {
-        const node = ctx._baseNode('stereoPanner');
-        node.pan = createMockAudioParam(0, 'pan', 1);
-        return node;
-      },
-      createOscillator() {
-        const node = ctx._baseNode('oscillator');
-        node.type = 'sine';
-        node.frequency = createMockAudioParam(440, 'osc.frequency', ctx.sampleRate * 0.495);
-        node.started = false;
-        node.stopped = false;
-        node.startTime = null;
-        node.stopTime = null;
-        node.onended = null;
-        node.start = (when = 0) => {
-          node.started = true;
-          node.startTime = when;
-        };
-        node.stop = (when = 0) => {
-          node.stopped = true;
-          node.stopTime = when;
-        };
-        ctx.sources.push(node);
-        return node;
-      },
-      createBufferSource() {
-        const node = ctx._baseNode('bufferSource');
-        node.buffer = null;
-        node.loop = false;
-        node.started = false;
-        node.stopped = false;
-        node.startTime = null;
-        node.stopTime = null;
-        node.onended = null;
-        node.start = (when = 0, offset = 0) => {
-          assert(node.buffer && node.buffer.duration > 0, 'BufferSource started without valid cached buffer');
-          assert(offset >= 0 && offset < node.buffer.duration, `Invalid buffer start offset ${offset}`);
-          node.started = true;
-          node.startTime = when;
-        };
-        node.stop = (when = 0) => {
-          node.stopped = true;
-          node.stopTime = when;
-        };
-        ctx.sources.push(node);
-        return node;
-      },
-      advanceTo(targetTime) {
-        ctx.currentTime = Math.max(ctx.currentTime, targetTime);
-        for (const src of ctx.sources) {
-          if (src.started && !src._endedFired && src.stopTime !== null && src.stopTime <= ctx.currentTime) {
-            src._endedFired = true;
-            if (typeof src.onended === 'function') {
-              src.onended();
-            }
-          }
-        }
-      },
-      flushAllSources() {
-        let maxStop = ctx.currentTime + 0.05;
-        for (const src of ctx.sources) {
-          if (src.stopTime !== null && src.stopTime > maxStop) {
-            maxStop = src.stopTime;
-          }
-        }
-        ctx.advanceTo(maxStop + 0.05);
-      }
-    };
-    return ctx;
-  }
-
-  // 15a. Graceful headless fallback when AudioContext / webkitAudioContext are absent
   const savedAudioCtx = globalThis.window.AudioContext;
   const savedWebkitAudioCtx = globalThis.window.webkitAudioContext;
   globalThis.window.AudioContext = null;
@@ -2229,6 +2254,276 @@ function assertValidCables(cables, label) {
   );
 }
 
-console.log(
-  `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables & DSPSynth engine verified.`
-);
+// 16. AdaptiveBGM Multi-Stem Soundtrack, Crossfade, Muffling, Loop Integration & 5+ Min Stress Test
+{
+  const expectedTracks = ['title', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'shop', 'boss'];
+  assert(ArcadeBGM === AdaptiveBGM, 'src/bgm.js must re-export AdaptiveBGM as ArcadeBGM');
+  assert(STEPS_PER_TRACK === 64, `Expected 64-step tracks, got ${STEPS_PER_TRACK}`);
+  for (const name of expectedTracks) {
+    assert(TRACK_NAMES.includes(name) && TRACKS[name], `Missing adaptive BGM track: ${name}`);
+    const tr = TRACKS[name];
+    for (const lane of ['drums', 'bass', 'pad', 'lead', 'harmony', 'solo', 'soloHats']) {
+      assert(Array.isArray(tr[lane]) && tr[lane].length === 64, `Track ${name}.${lane} must have 64 steps`);
+    }
+  }
+
+  // Headless fallback & backwards-compatible constructor
+  const headlessSfx = { muted: false, ctx: null };
+  const headlessBgm = new ArcadeBGM(headlessSfx);
+  assert(headlessSfx.synth instanceof DSPSynth, 'ArcadeBGM(sfxRef) must lazily attach sfxRef.synth');
+  headlessBgm.play('stage1');
+  headlessBgm.setAdaptiveState({ combo: 12, overheat: true, bossPhase: 2, paused: true, criticalHp: false });
+  headlessBgm.update(1 / 60);
+  const hlStatus = headlessBgm.getAdaptiveStatus();
+  assert(
+    hlStatus.currentTrack === 'stage1' && hlStatus.muffled === true && hlStatus.bpm === TRACKS.stage1.bpm,
+    `Unexpected headless BGM status: ${JSON.stringify(hlStatus)}`
+  );
+  assert(headlessBgm.toggle() === false && headlessBgm.toggle() === true, 'toggle() failed');
+  headlessBgm.stop();
+  assert(headlessBgm.getAdaptiveStatus().currentTrack === null, 'stop() must clear currentTrack');
+
+  // Smooth stem crossfade thresholds, Boss Phase BPM escalation & dynamic muffling
+  const mockCtx = createMockAudioContext();
+  const mockSfx = { muted: false, ctx: mockCtx };
+  const bgm = new AdaptiveBGM(mockSfx);
+  const synth = mockSfx.synth;
+  assert(synth && bgm.synth === synth, 'AdaptiveBGM must share sfx.synth');
+
+  bgm.play('boss');
+  bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 1, paused: false, criticalHp: false });
+  bgm.update(1 / 60);
+  assert(synth.isReady(), 'AdaptiveBGM update should initialize DSPSynth once ctx is running');
+  const permanentBusCount = mockCtx.createdNodes.length;
+  const initBufAllocs = synth.getDiagnostics().bufferAllocations;
+
+  let status = bgm.getAdaptiveStatus();
+  assert(status.bpm === TRACKS.boss.bpm, `Expected boss P1 BPM ${TRACKS.boss.bpm}, got ${status.bpm}`);
+  assert(status.stems.base === 1 && status.stems.lead === 1, 'base and lead stems must stay at 1.0');
+  assert(status.stems.harmony === 0 && status.stems.solo === 0, 'harmony and solo must start at 0');
+
+  // Combo >= 8 smoothly fades harmony 0 -> 1 while solo remains 0
+  bgm.setAdaptiveState({ combo: 8, overheat: false, bossPhase: 1, paused: false, criticalHp: false });
+  bgm.update(0.15);
+  mockCtx.advanceTo(mockCtx.currentTime + 0.15);
+  const midHarmony = bgm.getAdaptiveStatus().stems.harmony;
+  assert(midHarmony > 0.1 && midHarmony < 0.9, `Expected smooth harmony crossfade mid-ramp, got ${midHarmony}`);
+  assert(bgm.getAdaptiveStatus().stems.solo === 0, 'combo 8 must not trigger solo stem');
+  for (let i = 0; i < 120; i++) {
+    bgm.update(1 / 60);
+    mockCtx.advanceTo(mockCtx.currentTime + 1 / 60);
+  }
+  assert(bgm.getAdaptiveStatus().stems.harmony === 1, `Expected harmony to settle at 1, got ${bgm.getAdaptiveStatus().stems.harmony}`);
+
+  // Combo >= 20 smoothly fades solo 0 -> 1
+  bgm.setAdaptiveState({ combo: 20, overheat: false, bossPhase: 1, paused: false, criticalHp: false });
+  bgm.update(0.15);
+  mockCtx.advanceTo(mockCtx.currentTime + 0.15);
+  const midSolo = bgm.getAdaptiveStatus().stems.solo;
+  assert(midSolo > 0.1 && midSolo < 0.9, `Expected smooth solo crossfade mid-ramp, got ${midSolo}`);
+  for (let i = 0; i < 120; i++) {
+    bgm.update(1 / 60);
+    mockCtx.advanceTo(mockCtx.currentTime + 1 / 60);
+  }
+  assert(bgm.getAdaptiveStatus().stems.solo === 1, 'Expected solo to settle at 1 at combo >= 20');
+
+  // Reset combo, verify overheat and bossPhase >= 2 / 3 escalation
+  bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 1, paused: false, criticalHp: false });
+  for (let i = 0; i < 180; i++) {
+    bgm.update(1 / 60);
+    mockCtx.advanceTo(mockCtx.currentTime + 1 / 60);
+  }
+  status = bgm.getAdaptiveStatus();
+  assert(status.stems.harmony === 0 && status.stems.solo === 0, 'Stems failed to crossfade back to 0');
+
+  bgm.setAdaptiveState({ combo: 0, overheat: true, bossPhase: 1, paused: false, criticalHp: false });
+  for (let i = 0; i < 120; i++) {
+    bgm.update(1 / 60);
+    mockCtx.advanceTo(mockCtx.currentTime + 1 / 60);
+  }
+  status = bgm.getAdaptiveStatus();
+  assert(status.stems.harmony === 1 && status.stems.solo === 1, 'Overheat must activate harmony and solo stems');
+
+  bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 2, paused: false, criticalHp: false });
+  for (let i = 0; i < 120; i++) {
+    bgm.update(1 / 60);
+    mockCtx.advanceTo(mockCtx.currentTime + 1 / 60);
+  }
+  status = bgm.getAdaptiveStatus();
+  assert(
+    status.bpm > TRACKS.boss.bpm && status.stems.harmony === 1 && status.stems.solo === 1,
+    `Boss Phase 2 should escalate BPM and activate stems: ${JSON.stringify(status)}`
+  );
+  const p2Bpm = status.bpm;
+
+  bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 3, paused: false, criticalHp: false });
+  assert(bgm.getAdaptiveStatus().bpm > p2Bpm, 'Boss Phase 3 should escalate BPM beyond Phase 2');
+
+  // Dynamic low-pass muffling on paused and criticalHp
+  assert(synth.muffleFilter.frequency.value === MUFFLE_OPEN_HZ, 'Expected unmuffled open cutoff');
+  bgm.setAdaptiveState({ combo: 10, overheat: false, bossPhase: 1, paused: true, criticalHp: false });
+  assert(
+    bgm.getAdaptiveStatus().muffled === true && synth.muffleFilter.frequency.value === MUFFLE_CLOSED_HZ,
+    'Paused state must trigger low-pass muffle'
+  );
+  bgm.setAdaptiveState({ combo: 10, overheat: false, bossPhase: 1, paused: false, criticalHp: false });
+  assert(
+    bgm.getAdaptiveStatus().muffled === false && synth.muffleFilter.frequency.value === MUFFLE_OPEN_HZ,
+    'Unpausing must restore open cutoff'
+  );
+  bgm.setAdaptiveState({ combo: 10, overheat: false, bossPhase: 1, paused: false, criticalHp: true });
+  assert(
+    bgm.getAdaptiveStatus().muffled === true && synth.muffleFilter.frequency.value === MUFFLE_CLOSED_HZ,
+    'Critical HP <= 25% must trigger low-pass muffle'
+  );
+  bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 0, paused: false, criticalHp: false });
+  assert(synth.muffleFilter.frequency.value === MUFFLE_OPEN_HZ, 'Clearing critical HP must open muffle cutoff');
+
+  // 320-second (5m 20s) continuous simulation across all 8 tracks and adaptive transitions
+  const dt = 1 / 60;
+  const secondsPerTrack = 40;
+  const framesPerTrack = secondsPerTrack * 60;
+  let totalSimulatedSeconds = 0;
+
+  for (const trackName of expectedTracks) {
+    bgm.play(trackName);
+    for (let f = 0; f < framesPerTrack; f++) {
+      const tSec = f * dt;
+      if (tSec < 8) {
+        bgm.setAdaptiveState({ combo: 0, overheat: false, bossPhase: 0, paused: false, criticalHp: false });
+      } else if (tSec < 16) {
+        bgm.setAdaptiveState({ combo: 10, overheat: false, bossPhase: 0, paused: false, criticalHp: false });
+      } else if (tSec < 24) {
+        bgm.setAdaptiveState({ combo: 24, overheat: true, bossPhase: 1, paused: false, criticalHp: false });
+      } else if (tSec < 30) {
+        bgm.setAdaptiveState({
+          combo: 24,
+          overheat: false,
+          bossPhase: tSec < 27 ? 2 : 3,
+          paused: false,
+          criticalHp: false
+        });
+      } else if (tSec < 35) {
+        bgm.setAdaptiveState({ combo: 12, overheat: false, bossPhase: 2, paused: true, criticalHp: false });
+      } else {
+        bgm.setAdaptiveState({
+          combo: 6,
+          overheat: false,
+          bossPhase: 0,
+          paused: false,
+          criticalHp: tSec < 38
+        });
+      }
+
+      bgm.update(dt);
+      mockCtx.advanceTo(mockCtx.currentTime + dt);
+      totalSimulatedSeconds += dt;
+
+      const d = synth.getDiagnostics();
+      assert(
+        d.activeVoices <= MAX_ACTIVE_VOICES,
+        `Active voices exceeded ceiling on ${trackName} at t=${totalSimulatedSeconds.toFixed(2)}s: ${d.activeVoices}`
+      );
+    }
+  }
+
+  assert(totalSimulatedSeconds >= 300, `Expected >= 300s simulated, got ${totalSimulatedSeconds}`);
+  mockCtx.flushAllSources();
+  const longDiag = synth.getDiagnostics();
+  assert(
+    longDiag.bufferAllocations === initBufAllocs && mockCtx.bufferCreateCalls === initBufAllocs,
+    `Per-note buffer allocation leak over 320s: diag=${longDiag.bufferAllocations}, ctx=${mockCtx.bufferCreateCalls}`
+  );
+  assert(longDiag.activeVoices === 0, `Expected activeVoices === 0 after flush, got ${longDiag.activeVoices}`);
+  assert(
+    longDiag.createdVoices === longDiag.disposedVoices && longDiag.createdVoices > 5000,
+    `Voice disposal mismatch over 320s: created=${longDiag.createdVoices}, disposed=${longDiag.disposedVoices}`
+  );
+  const allBgmVoiceNodes = mockCtx.createdNodes.slice(permanentBusCount);
+  const leakedBgmNode = allBgmVoiceNodes.find((n) => !n.disconnected);
+  assert(!leakedBgmNode, `Leaked undisconnected node after 320s run: ${leakedBgmNode?.kind}`);
+  const bgmStressSummary = {
+    seconds: Math.round(totalSimulatedSeconds),
+    voices: longDiag.createdVoices,
+    peakVoices: longDiag.peakVoices,
+    buffers: longDiag.bufferAllocations
+  };
+
+  // Live ArcadeAudio (sfx) + src/core/loop.js integration check
+  assert(sfx.synth instanceof DSPSynth && sfx.bgm.synth === sfx.synth, 'sfx must share DSPSynth with sfx.bgm');
+  const prevAudioCtxCtor = globalThis.window.AudioContext;
+  let sharedCtx = null;
+  globalThis.window.AudioContext = class MockGlobalAudioCtx {
+    constructor() {
+      sharedCtx = createMockAudioContext();
+      return sharedCtx;
+    }
+  };
+  const savedSfxCtx = sfx.ctx;
+  const savedSfxSynth = sfx.synth;
+  const savedSfxMuted = sfx.muted;
+  try {
+    sfx.ctx = null;
+    sfx.synth = createDSPSynth();
+    sfx.bgm.synth = sfx.synth;
+    sfx.init();
+    assert(sharedCtx && sfx.ctx === sharedCtx && sfx.synth.ctx === sharedCtx, 'sfx.init() must share one AudioContext with DSPSynth');
+    assert(sfx.synth.isReady(), 'sfx.init() must initialize sfx.synth');
+
+    assert(sfx.toggleMute() === true && sfx.synth.muted === true, 'sfx.toggleMute() must mute DSPSynth');
+    assert(sfx.toggleMute() === false && sfx.synth.muted === false, 'sfx.toggleMute() must unmute DSPSynth');
+
+    // Verify src/core/loop.js drives sfx.bgm.setAdaptiveState from G each tick
+    api.loadMission(0, 'ah_keong');
+    assert(sfx.bgm.getAdaptiveStatus().currentTrack === 'stage1', 'Mission 1 must play stage1 track');
+    G.combo = 22;
+    G.hero.overheatTimer = 4.0;
+    G.hero.hp = Math.max(1, Math.floor(G.hero.maxHp * 0.2));
+    api.stepFrames(1);
+    sharedCtx.advanceTo(sharedCtx.currentTime + 1 / 60);
+    let loopBgmStatus = sfx.bgm.getAdaptiveStatus();
+    assert(
+      loopBgmStatus.muffled === true && loopBgmStatus.stems.harmony > 0 && loopBgmStatus.stems.solo > 0,
+      `Expected loop to pass overheat, combo & criticalHp to sfx.bgm: ${JSON.stringify(loopBgmStatus)}`
+    );
+
+    G.hero.hp = G.hero.maxHp;
+    G.hero.overheatTimer = 0;
+    G.combo = 0;
+    G.state = 'paused';
+    api.stepFrames(1);
+    sharedCtx.advanceTo(sharedCtx.currentTime + 1 / 60);
+    loopBgmStatus = sfx.bgm.getAdaptiveStatus();
+    assert(loopBgmStatus.muffled === true, 'Paused game state in loop must muffle BGM');
+
+    // Verify Boss Phase 1 vs Phase 2 escalation from loop
+    api.jumpToBoss(0, 'ah_keong', 1);
+    api.stepFrames(15);
+    sharedCtx.advanceTo(sharedCtx.currentTime + 0.25);
+    assert(sfx.bgm.getAdaptiveStatus().currentTrack === 'boss', 'Boss encounter must play boss track');
+    assert(sfx.bgm.getAdaptiveStatus().bpm === TRACKS.boss.bpm, 'Boss Phase 1 must stay at base BPM even as animation phase timer advances');
+
+    api.jumpToBoss(0, 'ah_keong', 2);
+    api.stepFrames(2);
+    sharedCtx.advanceTo(sharedCtx.currentTime + 1 / 30);
+    loopBgmStatus = sfx.bgm.getAdaptiveStatus();
+    assert(
+      loopBgmStatus.bpm > TRACKS.boss.bpm && loopBgmStatus.stems.harmony > 0 && loopBgmStatus.stems.solo > 0,
+      `Boss Phase 2 via loop must escalate BPM and solo/harmony stems: ${JSON.stringify(loopBgmStatus)}`
+    );
+
+    sharedCtx.flushAllSources();
+    assert(sfx.synth.getDiagnostics().activeVoices === 0, 'Shared sfx.synth voices did not clear cleanly');
+  } finally {
+    sfx.bgm.stop();
+    sfx.ctx = savedSfxCtx;
+    sfx.synth = savedSfxSynth;
+    sfx.bgm.synth = savedSfxSynth;
+    sfx.muted = savedSfxMuted;
+    globalThis.window.AudioContext = prevAudioCtxCtor;
+  }
+
+  console.log(
+    `[OK] Regression suite passed: ${tel.simSteps} simSteps | determinism, 5 missions/bosses (P1+P2), 3 heroes, 6 durians, 3 chemical reactions, vehicles, shop, endless (W1/W5), 5-boss rush, telemetry, canvas2d fallback, FX presets, dynamic lighting, [V] cycling, water regions, shockwaves, chromaPulse, Verlet chain physics, hybrid hero/vehicle animation, destructible Penang props, rigid-body debris, blast-reactive overhead cables, DSPSynth engine & ${bgmStressSummary.seconds}s 8-track AdaptiveBGM (${bgmStressSummary.voices} voices, peak=${bgmStressSummary.peakVoices}/${MAX_ACTIVE_VOICES}, buffers=${bgmStressSummary.buffers}) verified.`
+  );
+}
