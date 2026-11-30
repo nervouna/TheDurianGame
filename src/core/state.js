@@ -55,6 +55,8 @@ export const G = {
   currentBiome: 'georgetown',
   seed: null,
   fxPreset: 'FULL',
+  attractMode: false,
+  titleIdleTimer: 0,
 
   menuIndex: 0,
   selectedHeroIdx: 0,
@@ -185,6 +187,7 @@ export function hasPerk(id) {
 }
 
 export function triggerAchievement(achId) {
+  if (G.attractMode) return;
   unlockAchievement(G.save, achId, (def) => {
     G.toastText = def.name;
     G.toastTimer = 3.4;

@@ -367,6 +367,13 @@ export function hurtPlayer(p, rawDmg) {
   G.combo = 0;
 
   if (p.hp <= 0 && p.playerIndex === 0) {
+    if (G.attractMode) {
+      p.hp = p.maxHp;
+      p.invuln = 2.0;
+      p.hurtTimer = 0;
+      G.bullets.length = 0;
+      return;
+    }
     if (G.revives > 0) {
       G.revives--;
       p.hp = p.maxHp;

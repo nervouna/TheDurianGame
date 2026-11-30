@@ -198,10 +198,14 @@ function computeAdaptiveBgmState() {
 }
 
 function executeFixedTick(callbacks) {
-  pollInput();
-
   const scale = G.timeScale === undefined ? 1 : Math.max(0, G.timeScale);
   const simDt = FIXED_DT * scale;
+
+  if (G.attractMode && G.state === 'playing' && G.hitstop <= 0 && callbacks.updateAttract) {
+    callbacks.updateAttract(simDt);
+  }
+
+  pollInput();
 
   G.time += FIXED_DT;
   if (typeof sfx.bgm.setAdaptiveState === 'function') {
@@ -229,7 +233,11 @@ function executeFixedTick(callbacks) {
       if (callbacks.updateEffects) callbacks.updateEffects(simDt);
     }
   } else {
-    if (callbacks.handleMenus) callbacks.handleMenus(FIXED_DT);
+    if (G.attractMode && callbacks.updateAttract) {
+      callbacks.updateAttract(FIXED_DT);
+    } else if (callbacks.handleMenus) {
+      callbacks.handleMenus(FIXED_DT);
+    }
     if (callbacks.updateEffects) callbacks.updateEffects(FIXED_DT);
   }
 

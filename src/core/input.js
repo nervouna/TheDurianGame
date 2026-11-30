@@ -17,6 +17,7 @@ const padJustPressed = {};
 const prevPadButtons = new Map();
 let inputOverride = null;
 let overrideSnapshot = null;
+let physicalInputHandler = null;
 let boundWindow = false;
 const boundCanvases = new WeakSet();
 
@@ -63,6 +64,36 @@ export function clearInputOverride() {
   overrideSnapshot = null;
 }
 
+export function hasInputOverride() {
+  return inputOverride !== null;
+}
+
+export function setPhysicalInputHandler(handler) {
+  physicalInputHandler = typeof handler === 'function' ? handler : null;
+}
+
+export function hasActiveInput() {
+  const ov = overrideSnapshot || resolveOverride();
+  if (ov) {
+    if (ov.keys && Object.values(ov.keys).some(Boolean)) return true;
+    if (ov.justPressed && Object.values(ov.justPressed).some(Boolean)) return true;
+    if (ov.mouse && (ov.mouse.leftDown || ov.mouse.leftJust || ov.mouse.rightJust)) return true;
+  }
+  for (const k in keys) {
+    if (keys[k]) return true;
+  }
+  for (const k in justPressed) {
+    if (justPressed[k]) return true;
+  }
+  for (const k in padKeys) {
+    if (padKeys[k]) return true;
+  }
+  for (const k in padJustPressed) {
+    if (padJustPressed[k]) return true;
+  }
+  return Boolean(mouse.leftDown || mouse.leftJust || mouse.rightJust);
+}
+
 export function resetInputState() {
   clearInputOverride();
   for (const k in keys) delete keys[k];
@@ -78,9 +109,13 @@ export function resetInputState() {
 
 function setGamepadCode(code, pressed) {
   if (pressed && !padKeys[code]) {
+    if (physicalInputHandler && physicalInputHandler({ kind: 'gamepad', code }) === true) {
+      return true;
+    }
     padJustPressed[code] = true;
   }
   padKeys[code] = pressed;
+  return false;
 }
 
 export function pollGamepad() {
@@ -103,14 +138,22 @@ export function pollGamepad() {
     const prev = prevPadButtons.get(i) || {};
     const next = {};
 
+    let consumedByAttract = false;
     for (const [btnIdx, code] of GAMEPAD_MAP) {
       const pressed = Boolean(pad.buttons?.[btnIdx]?.pressed);
       next[code] = pressed;
       if (pressed !== Boolean(prev[code])) {
-        setGamepadCode(code, pressed);
+        if (setGamepadCode(code, pressed)) {
+          consumedByAttract = true;
+          break;
+        }
       } else if (pressed) {
         padKeys[code] = true;
       }
+    }
+    if (consumedByAttract) {
+      prevPadButtons.set(i, next);
+      break;
     }
 
     const ax = pad.axes?.[0] ?? 0;
@@ -120,10 +163,15 @@ export function pollGamepad() {
     const stickUp = ay < -0.45;
     const stickDown = ay > 0.45;
 
-    setGamepadCode('KeyA', next.KeyA || stickLeft);
-    setGamepadCode('KeyD', next.KeyD || stickRight);
-    setGamepadCode('KeyW', next.KeyW || stickUp);
-    setGamepadCode('KeyS', next.KeyS || stickDown);
+    if (
+      setGamepadCode('KeyA', next.KeyA || stickLeft) ||
+      setGamepadCode('KeyD', next.KeyD || stickRight) ||
+      setGamepadCode('KeyW', next.KeyW || stickUp) ||
+      setGamepadCode('KeyS', next.KeyS || stickDown)
+    ) {
+      prevPadButtons.set(i, next);
+      break;
+    }
 
     prevPadButtons.set(i, next);
     break;
@@ -216,24 +264,65 @@ export function consumeBufferedJump(jb) {
   jb.bufferTimer = 0;
 }
 
+export function handlePhysicalKeyDown(e) {
+  const code = e?.code || '';
+  if (code && PREVENT_SCROLL_CODES.has(code) && typeof e?.preventDefault === 'function') {
+    e.preventDefault();
+  }
+  sfx.init();
+  if (physicalInputHandler && physicalInputHandler({ kind: 'keydown', code, event: e }) === true) {
+    return true;
+  }
+  if (code) {
+    if (!keys[code] && !e?.repeat) {
+      justPressed[code] = true;
+    }
+    keys[code] = true;
+  }
+  return false;
+}
+
+export function handlePhysicalKeyUp(e) {
+  const code = e?.code || '';
+  if (code) {
+    keys[code] = false;
+  }
+}
+
+export function handleCanvasMouseMove(e, canvas) {
+  if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
+    mouse.y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H;
+  }
+  mouse.active = true;
+  if (physicalInputHandler) {
+    physicalInputHandler({ kind: 'mousemove', event: e });
+  }
+}
+
+export function handleCanvasMouseDown(e) {
+  if (typeof e?.preventDefault === 'function') e.preventDefault();
+  sfx.init();
+  mouse.active = true;
+  const button = e?.button ?? 0;
+  if (physicalInputHandler && physicalInputHandler({ kind: 'mousedown', button, event: e }) === true) {
+    return true;
+  }
+  if (button === 0) {
+    mouse.leftDown = true;
+    mouse.leftJust = true;
+  } else if (button === 2) {
+    mouse.rightJust = true;
+  }
+  return false;
+}
+
 export function bindInput(canvas) {
   if (!boundWindow && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     boundWindow = true;
-    window.addEventListener('keydown', (e) => {
-      if (PREVENT_SCROLL_CODES.has(e.code) && typeof e.preventDefault === 'function') {
-        e.preventDefault();
-      }
-      if (!keys[e.code]) {
-        justPressed[e.code] = true;
-      }
-      keys[e.code] = true;
-      sfx.init();
-    });
-
-    window.addEventListener('keyup', (e) => {
-      keys[e.code] = false;
-    });
-
+    window.addEventListener('keydown', handlePhysicalKeyDown);
+    window.addEventListener('keyup', handlePhysicalKeyUp);
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) mouse.leftDown = false;
     });
@@ -241,25 +330,8 @@ export function bindInput(canvas) {
 
   if (canvas && !boundCanvases.has(canvas) && typeof canvas.addEventListener === 'function') {
     boundCanvases.add(canvas);
-    canvas.addEventListener('mousemove', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      mouse.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
-      mouse.y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H;
-      mouse.active = true;
-    });
-
-    canvas.addEventListener('mousedown', (e) => {
-      if (typeof e.preventDefault === 'function') e.preventDefault();
-      sfx.init();
-      mouse.active = true;
-      if (e.button === 0) {
-        mouse.leftDown = true;
-        mouse.leftJust = true;
-      } else if (e.button === 2) {
-        mouse.rightJust = true;
-      }
-    });
-
+    canvas.addEventListener('mousemove', (e) => handleCanvasMouseMove(e, canvas));
+    canvas.addEventListener('mousedown', handleCanvasMouseDown);
     canvas.addEventListener('contextmenu', (e) => {
       if (typeof e.preventDefault === 'function') e.preventDefault();
     });

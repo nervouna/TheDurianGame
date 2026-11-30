@@ -211,6 +211,66 @@ export function drawHUD(ctx, gs) {
   if (gs.state === 'playing') {
     drawToast(ctx, gs);
   }
+
+  if (gs.attractMode) {
+    drawAttractOverlay(ctx, gs);
+  }
+}
+
+export function drawAttractOverlay(ctx, gs) {
+  const time = gs.time || 0;
+  const pillFlash = Math.floor(time * 4) % 2 === 0;
+  const startFlash = Math.floor(time * 3.5) % 2 === 0;
+
+  const pillW = 192;
+  const pillH = 12;
+  const pillX = Math.round((W - pillW) / 2);
+  const pillY = 50;
+  const pillAccent = pillFlash ? '#ffd166' : '#72efdd';
+
+  pxRect(ctx, pillX, pillY, pillW, pillH, 'rgba(12, 8, 24, 0.90)');
+  pxRect(ctx, pillX, pillY, pillW, 1, pillAccent);
+  pxRect(ctx, pillX, pillY + pillH - 1, pillW, 1, pillAccent);
+  pxRect(ctx, pillX + 6, pillY + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
+  pxRect(ctx, pillX + pillW - 10, pillY + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = pillAccent;
+  ctx.font = 'bold 8px monospace';
+  ctx.fillText('DEMO PLAY — AI SHOWCASE', W / 2, pillY + 9);
+
+  const bossBarActive =
+    gs.bossRef &&
+    gs.bossRef.hp > 0 &&
+    gs.state === 'playing' &&
+    !(gs.bossIntro && gs.bossIntro.timer > 0);
+  const letterboxActive = (Number(gs.letterbox) || 0) > 0.1;
+  const compactBottom = bossBarActive || letterboxActive;
+
+  const banW = 252;
+  const banH = compactBottom ? 18 : 24;
+  const banX = Math.round((W - banW) / 2);
+  const banY = compactBottom ? 238 : 254;
+  const borderCol = startFlash ? '#ffd166' : '#a3e635';
+
+  pxRect(ctx, banX, banY, banW, banH, 'rgba(12, 8, 24, 0.88)');
+  pxRect(ctx, banX, banY, banW, 2, borderCol);
+  pxRect(ctx, banX, banY + banH - 2, banW, 2, '#a3e635');
+  pxRect(ctx, banX, banY, 3, banH, '#ff0054');
+  pxRect(ctx, banX + banW - 3, banY, 3, banH, '#ff0054');
+
+  ctx.fillStyle = '#140f1d';
+  ctx.font = 'bold 11px monospace';
+  ctx.fillText('PRESS ANY KEY TO START', W / 2 + 1, banY + 13);
+  ctx.fillStyle = startFlash ? '#ffd166' : '#ffffff';
+  ctx.fillText('PRESS ANY KEY TO START', W / 2, banY + 12);
+
+  if (!compactBottom) {
+    ctx.fillStyle = '#72efdd';
+    ctx.font = 'bold 7px monospace';
+    ctx.fillText('CLICK OR PRESS ANY KEY FOR TITLE MENU', W / 2, banY + 20);
+  }
+  ctx.textAlign = 'left';
 }
 
 function drawLetterboxBars(ctx, gs) {

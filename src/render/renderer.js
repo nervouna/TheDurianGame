@@ -17,13 +17,14 @@ import {
 import { drawCables } from '../sim/cables.js';
 import { drawPerkEffects } from '../sim/perks.js';
 import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
-import { drawHUD, drawOverlay } from '../ui.js';
+import { drawHUD, drawOverlay, drawAttractOverlay } from '../ui.js';
 import { sfx } from '../audio.js';
 
 function buildUIState() {
   return {
     state: G.state,
     mode: G.mode,
+    attractMode: Boolean(G.attractMode),
     time: G.time,
     hero: G.hero,
     coopHero: G.coopHero,
@@ -524,6 +525,9 @@ export function renderUI(
   }
   if (G.state !== 'playing') {
     drawOverlay(ctx, gs);
+    if (gs.attractMode && G.state !== 'paused') {
+      drawAttractOverlay(ctx, gs);
+    }
   }
 
   ctx.restore();
