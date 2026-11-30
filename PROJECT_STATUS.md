@@ -1,69 +1,99 @@
-# 《榴莲弹头：保卫槟城》(DURIAN SLUG: PENANG LIBERATION) — 项目状态与架构文档
+# DURIAN SLUG: PENANG LIBERATION — Project Status & Architecture (`v2.0.0`)
 
-> **最后更新**：2026-11-19  
-> **当前版本**：`v1.1 HD Pixel Art Edition`（28 款 32-bit 街机像素实拍素材 + `1024×576` 高清画布 + 景深雾化与阵营发光轮廓分层 + 五大战役/肉鸽完整版）  
-> **目标可玩时长**：**2 小时以上**（单角色全战役 ~40 分钟 × 3 位差异化英雄 × 4 档街机难度 + 无尽肉鸽构筑 + 五王连战 + 永久天赋与 16 枚勋章全收集）  
-> **技术栈**：原生 HTML5 Canvas (`1024×576` HD 像素画布 / `512×288` 逻辑坐标系) + 32-bit 像素精灵预烘焙管线 (`src/assets.js`) + Web Audio API 多轨重金属/南洋合成器 + `localStorage` 持久化存档（零第三方依赖）
-
----
-
-## 1. `v1.0` 核心体量升级总览（从 `v0.2` 原型到完整街机肉鸽大作）
-
-| 维度 | `v0.2` 初始版 | `v1.0 Penang Liberation` 完整版 |
-| :--- | :--- | :--- |
-| **可玩模式** | 单一关卡体验 | **4 大模式**：五大战役闯关、汕头街无尽生存肉鸽、五大魔王连战、1P/2P 双人同屏合作 |
-| **战役关卡** | 1 关 (`2,760px`) | **5 大槟城主题战役**（总长度 `19,000px`+，含多层立体跳跃平台与专属机关） |
-| **可选英雄** | 1 名（阿强） | **3 名专属机制英雄**：阿强（毒弹大肚男）、美玲姐（铁锅弹反火海女王）、阿南哥（二段跳拉茶雷神） |
-| **榴莲军火** | 4 款 | **6 款名种榴莲**（新增 **黑刺雷霆王 `[T]`** 连锁闪电、**青竹冰魄榴莲 `[X]`** 冻结破冰）+ **3 大化学反应** |
-| **街头载具** | 无 | **2 款可驾驶自爆载具 (`[F]`)**：**武装花布三轮车 (Trishaw Slug)** + **大排档铁锅重装机甲 (Wok-Mech)** |
-| **敌军与 Boss** | 3 小怪 + 1 Boss | **8 种外星战术兵种**（防暴盾兵、喷气兵、迫击炮虫、可拍飞自爆水母、红线狙击机等）+ **5 大多阶段巨型 Boss** |
-| **成长与构筑** | 无 | **阿伯军火茶室**（12 种局内肉鸽秘传词条三选一 + 补给空投）+ **6 项永久天赋树** + **16 枚勋章 & 17 条风物图鉴** |
-| **音乐音效** | 仅基础音效 | **8 轨 Web Audio 动态合成器 BGM**（标题铜管、各关重金属/五声电音、Boss 狂暴曲、茶室小调）+ 全新武器音效 |
+> **Version**: `v2.0.0` (Frontier Showcase Edition)  
+> **Platform**: Desktop Web Browser (Zero-Dependency Native ES Modules + Canvas 2D + WebGL2 + Web Audio DSP)  
+> **Display Surface**: `512×288` logical arcade space rendered onto `1024×576` (2x HD) with crisp `NEAREST` / `imageSmoothingEnabled = false` pixel art  
+> **Deployment Target**: GitHub Pages static publishing (`https://nervouna.github.io/TheDurianGame/`)
 
 ---
 
-## 2. 核心系统深度说明
+## 1. Release Status Across Milestones 1–6
 
-### 2.1 物理 + 元素化学连环反应战斗
-1. **流星锤四段物理 + 立体平台机动**：
-   - 支持跳上南洋骑楼遮阳棚、极乐寺金瓦石阶、峇六拜工厂猫道、老渡轮双层甲板与神山果园木台，按 `S + 跳跃` 可快速下穿单向平台。
-2. **三大元素化学反应**：
-   - **毒火沼气大轰爆 (`Thermobaric Combo`)**：当 `gasClouds`（生化臭榴莲毒雾）接触 `firePools`（红虾火海 / 美玲姐叁巴火锅 / 煤气罐爆炸）时，瞬间触发紫金蘑菇云大爆炸，对大范围敌军与 Boss 造成巨额破甲爆燃伤害。
-   - **竹脚破冰碎裂 (`Cryo Shatter`)**：青竹榴莲或打爆工厂液氮罐（`cryo_vat`）可将敌军冻结在寒冰块中；用蓄力重击或高伤招式敲击冰雕，造成 `1.45×` 碎冰暴击并迸射穿透冰片。
-   - **黑刺高压电弧 (`Chain Lightning`)**：黑刺榴莲、阿南哥拉茶雷杯或“黑刺高压生物电”词条可释放锯齿电弧，自动跳跃串联 4 名敌军并直接击穿防暴巨汉的能量盾。
+All six milestones defined in `ROADMAP_V2.md` are implemented and verified ahead of the `v2.0.0` release tag:
 
-### 2.2 武装载具系统 (`Trishaw Slug` & `Wok-Mech`)
-- 关卡路边停放闪动 `RIDE [F]` 提示的改装载具，靠近按 `F` 即可登车（独立装甲血条保护驾驶员，且配备致敬 SV-001 的 **8 方向键盘 / 360° 鼠标实时旋转防空机炮塔**）：
-  - **武装花布三轮车 (`trishaw_slug`)**：`J` 键倾泻双联装榴莲籽加特林弹幕（支持 `W+J` 90° 朝天防空扫射或鼠标自由指哪打哪），`U` 键发射整颗猫山王高爆迫击炮（对空瞄准自动切换高速防空高射榴莲弹）。
-  - **铁锅重装机甲 (`wok_mech`)**：具备高跳喷气背包，`J` 键 360° 挥洒猛火锅气火浪并定向弹反外星子弹，`U` 键发射重型防空/曲射迫击炮。
-  - **弃车冲锋自爆 (`Slug Eject`)**：乘骑中按 `F`（或装甲归零时自动弹射），英雄后空翻无敌跃出，战车冒火全速前冲引爆成巨型火球海。
-
-### 2.3 32-Bit 像素素材与三重「前后景视觉分层」管线 (`v1.1 HD`)
-- **28 款专属 32-Bit 像素素材**（`assets/bg/*.jpg` + `assets/sprites/*.png`）由 `src/assets.js` 异步加载并一次性预烘焙 `normal` / `flash`（受击闪白） / `poison`（中毒变绿）及 6 种榴莲配色离屏贴图。
-- **三重视觉辨识度保障**：
-  1. **背景大气景深压暗层**：视差背景叠加 `24%~30%` 景深夜幕遮罩 + 地面路肩高光分割线，杜绝背景抢夺前景对比度。
-  2. **阵营双层轮廓光**：玩家与载具外圈烘焙暖金高光边，外星敌军与 Boss 外圈烘焙品红/青色危险边，街头物件仅保留纯黑墨线。
-  3. **头顶 `1P▼` / `2P▼` 动态定位标**：混战弹幕中毫秒级锁定自身位置。
-
-### 2.3 五大槟城战役与关底巨兽
-1. **Mission 1 (`georgetown`)**：乔治市古迹街 -> 汕头街夜市 -> 姓氏桥海口 | Boss：**外星噬星母舰 (Mother-Kraken MK-Penang)**
-2. **Mission 2 (`penang_hill`)**：升旗山百年高架缆车 -> 极乐寺万佛宝塔（打碎金香炉回血爆金币） | Boss：**盘塔机甲巨蟒 (Mecha-Naga MK-II)**（7 节动态正弦盘绕金鳞机械龙）
-3. **Mission 3 (`bayan_lepas`)**：峇六拜无尘晶圆厂 -> 蛇庙赛博祭坛（打爆液氮罐全场冰封） | Boss：**晶圆蚀刻巨像 (Wafer Overlord 9000)**
-4. **Mission 4 (`ferry_strait`)**：马六甲海峡双层老渡轮 -> 北海集装箱港 | Boss：**深海巨鳌战列舰 (Dreadnought Belacan-X)**
-5. **Mission 5 (`balik_pulau`)**：浮罗山背神山老榴莲园（猛砸百年榴莲树触发天降巨型榴莲砸怪！） -> 外星母巢核心 | Final Boss：**外星榴莲暴君·佐贡大帝 (Emperor Zorgon)**（65% HP 以下偷吃神山黑刺触发“上火变异”二、三阶段狂暴！）
+| Milestone | Scope | Key Deliverables | Status |
+| :--- | :--- | :--- | :---: |
+| **M1 — Core Engine & Simulation Refactor** (`v2.0.0-m1`) | Break monolithic `src/game.js` into modular fixed-timestep architecture | `src/game.js` reduced to `76` lines; `src/core/` (`loop.js`, `input.js`, `state.js`, `bridge.js`); `src/sim/` modules; recursive `scripts/verify.py`; `window.__DURIAN_GAME__` seeded bridge & telemetry | Complete |
+| **M2 — WebGL2 Dynamic Lighting, Water Reflections & Post-FX** (`v2.0.0-m2`) | Dual-layer WebGL2 compositor with Canvas 2D fallback | `src/render/webgl_pipeline.js`, `src/render/lights.js`; 32 dynamic point lights (`MAX_LIGHTS = 32`); selective emissive bloom; Chew Jetty & Penang Ferry Strait water reflections; radial shockwave UV distortion (`MAX_SHOCKWAVES = 4`); directional chromatic aberration; biome atmosphere; `[V]` presets (`FULL` / `CLEAN` / `RAW`) | Complete |
+| **M3 — Multi-Frame Hybrid Animation, Verlet Physics & Destructibles** (`v2.0.0-m3`) | Physical secondary motion & destructible Penang street props | `scripts/normalize_sprites.py`; `src/render/animation.js` (headbands, rotating wheels, spring-damper suspension, recoil, exhaust); `src/sim/verlet_chain.js` (multi-node flail physics, tension sparks, curved smear ribbons); `src/sim/props.js` (multi-damage stalls & rigid-body debris); `src/sim/cables.js` (blast-reactive lantern cables) | Complete |
+| **M4 — YM2610-Inspired Adaptive Web Audio DSP & Foley** (`v2.0.0-m4`) | Studio-grade procedural Web Audio engine & zero TTS | `src/audio/dsp_synth.js` (48-voice FM, overdrive guitar, Nanyang percussion, stereo ping-pong delay, convolution reverb); `src/audio/adaptive_bgm.js` (8-track, 64-step multi-stem dynamic crossfading & pause/critical-HP low-pass filter); `src/audio/foley.js` (layered impact foley + retro formant voice synth; `window.speechSynthesis` fully removed) | Complete |
+| **M5 — Boss Choreography, Game Feel & Build-Breaking Roguelite** (`v2.0.0-m5`) | Arcade spectacle, responsive input & transformative builds | `src/sim/bosses.js` (director camera, letterboxed comic-slash 5-boss intros, breakable sub-components, telegraphed beams/reticles, slow-mo finishers); `100ms` coyote time & `120ms` jump buffer (`src/core/input.js`); parry freeze bursts; diegetic M1 cues; `src/sim/perks.js` (6 rule-breaking perks + 5 Kopitiam synergies) | Complete |
+| **M6 — Live Arcade AI Attract Mode, HUD Polish & Release** (`v2.0.0-m6`) | Attract Mode demo, reactive HUD portraits & v2.0.0 release docs | `src/sim/attract_ai.js` (8s title idle trigger, 60s+ stable autonomous combat & instant key handoff); `src/ui.js` (6-mood reactive hero portraits, animated combo meter, weapon-slot cooldown/ammo polish, `[F3]` HUD perf/FX toggle); updated `index.html`, `README.md`, `PROJECT_STATUS.md`, `AGENTS.md` | Complete |
 
 ---
 
-## 3. 模块化代码结构与校验测试
+## 2. Module Inventory & Architecture (`32` ES Modules)
 
-- **启动静态服务**：
-  ```bash
-  python3 -m http.server 8080 --bind 127.0.0.1
-  ```
-- **运行自动化校验与全模式无头模拟测试**：
-  ```bash
-  python3 scripts/verify.py
-  gjs -m scripts/smoke-test.mjs   # 或在 Node 环境下运行: node scripts/smoke-test.mjs
-  ```
-- **前端字体与跨平台像素图标规范**：
-  - 为避免 Linux / Windows 不同字体环境下 Unicode Emoji 出现缺字方框（`[?]`），`src/ui.js` 中所有星章、奖杯勋章、词条徽章均采用纯像素绘制函数（`drawPixelStar`、`drawPixelTrophy`、`drawDurianBall`）直接渲染在画布上，保证跨平台 100% 锐利纯净的 Neo-Geo 街机观感。
+The codebase enforces a strict separation between fixed-timestep simulation (`src/core/`, `src/sim/`), visual presentation (`src/render/`, `src/ui.js`, `src/sprites.js`, `src/art_penang.js`), procedural audio (`src/audio/`), and headless/CI tooling (`scripts/`).
+
+| Layer | Module Count | Files | Responsibility |
+| :--- | :---: | :--- | :--- |
+| **Composition Root** | 1 | `src/game.js` (`76` lines) | Initializes HD assets, binds input, constructs WebGL2/2D pipeline, registers `window.__DURIAN_GAME__`, starts fixed loop |
+| **Core Runtime** | 4 | `src/core/state.js`, `src/core/loop.js`, `src/core/input.js`, `src/core/bridge.js` | Deterministic Mulberry32 PRNG & run state; `1/60s` fixed accumulator, hitstop, time scale & director camera; keyboard/mouse/gamepad + coyote/jump buffer + AI override; inspection & scene-jump bridge |
+| **Simulation** | 11 | `src/sim/player.js`, `src/sim/combat.js`, `src/sim/enemies.js`, `src/sim/bosses.js`, `src/sim/vehicles.js`, `src/sim/props.js`, `src/sim/verlet_chain.js`, `src/sim/cables.js`, `src/sim/perks.js`, `src/sim/menus.js`, `src/sim/attract_ai.js` | Hero physics & overheat; flail/deflect/chemical combos; 8 enemy types & wave directors; 5-boss choreography & parts; Trishaw Slug & Wok-Mech; destructibles & debris; Verlet chain solver; lantern cables; 6 transformative perks & 5 synergies; menu state machine; autonomous Attract Mode AI |
+| **Rendering** | 4 | `src/render/webgl_pipeline.js`, `src/render/lights.js`, `src/render/renderer.js`, `src/render/animation.js` | WebGL2 scene/UI dual-pass compositor (`FULL`/`CLEAN`/`RAW`) with 2D fallback; 32-light collector, water regions, atmosphere & shockwaves; scene/HUD dispatch; hybrid hero & vehicle procedural animation |
+| **Audio DSP** | 3 | `src/audio/dsp_synth.js`, `src/audio/adaptive_bgm.js`, `src/audio/foley.js` | 48-voice FM/waveshaper/reverb/delay synth; 8-track 64-step adaptive multi-stem BGM; layered procedural SFX & formant voice synthesis |
+| **Assets, Data & UI** | 9 | `src/assets.js`, `src/pixel_engine.js`, `src/art_penang.js`, `src/sprites.js`, `src/ui.js`, `src/audio.js`, `src/bgm.js`, `src/world.js`, `src/progression.js` | Async 32-bit asset baking; offscreen explosions/debris; Penang parallax stages; pixel entity drawing; HUD, reactive portraits & menus; audio facade; 6 durians & 5 mission builders; heroes, 14 perks, 6 shop items, 6 meta-upgrades, 16 achievements & 17 codex entries |
+| **Tooling & CI** | 3 | `scripts/verify.py`, `scripts/smoke-test.mjs`, `scripts/normalize_sprites.py` | Recursive ES import/export & `speechSynthesis`-ban checker; headless Node regression suite; zero-dependency PNG sprite-sheet normalizer/validator |
+| **Assets** | 29 | `assets/bg/*.jpg` (5), `assets/sprites/*.png` (23), `assets/banner.jpg` (1) | 32-bit Penang parallax backdrops, normalized sprite sheets with faction rim outlines, and showcase banner |
+
+---
+
+## 3. Core Technical Systems Summary
+
+### 3.1 Simulation, Determinism & Test Bridge
+- **Fixed Timestep**: `src/core/loop.js` steps simulation at `FIXED_DT = 1/60s` with clamped frame delta (`MAX_FRAME_DT = 0.05`), supporting hitstop freeze frames, slow-motion time scaling (`G.timeScale`), and director camera zoom/focus tracking.
+- **Deterministic Inspection (`window.__DURIAN_GAME__`)**: Exposes seeded stepping (`setSeed`, `step`), state & entity snapshots (`getState`, `getSnapshot`), FPS/frame-time telemetry (`getTelemetry`), shader preset controls, perk/synergy helpers, and direct scene jumps (title, any of 5 missions, boss phases, Kopitiam shop, vehicle combat, Endless waves, Boss Rush, and Attract Mode).
+
+### 3.2 WebGL2 Lighting, Water Reflections & Post-Processing
+- **Scene/UI Pass Separation**: `src/render/webgl_pipeline.js` renders world geometry onto a `1024×576` scene offscreen canvas and HUD elements onto a separate `1024×576` UI canvas, compositing both with `NEAREST` filtering so pixel HUD edges remain unblurred by world lighting or shockwaves.
+- **Dynamic Illumination & Water**: Up to `32` real-time point lights (`uLightPos`, `uLightColor`, `uLightParam`) illuminate the pixel scene with quantized falloff and selective emissive bloom, while Chew Jetty (Mission 1) and Penang Ferry Strait (Mission 4) sample inverted scene pixels into animated wave-distorted water reflections.
+- **Presets & Graceful Fallback**: `[V]` cycles `FULL` -> `CLEAN` -> `RAW` (updating `#scanlines` overlay visibility as well). When WebGL2 is unavailable (e.g., headless Node CI or restricted contexts), `createRenderPipeline` falls back seamlessly to Canvas 2D.
+
+### 3.3 Physics, Animation & Destructible Environments
+- **Verlet Chain Flail**: `src/sim/verlet_chain.js` integrates multi-node chain constraints with swing inertia, centrifugal tension sparks, heavy slam bounce, and curved smear ribbons—remaining numerically stable across hitstop, rapid facing flips, and 2P co-op.
+- **Destructible Penang & Cables**: Street stalls, kopitiam tables, gas canisters, incense urns, cryo vats, and durian trees transition through multi-damage visual states (`getPropDamageState`), emit rigid-body debris, and impart blast impulses to overhead lantern cables (`src/sim/cables.js`).
+
+### 3.4 Procedural Web Audio DSP
+- **Zero-TTS Policy**: `scripts/verify.py` enforces via `FORBIDDEN_SPEECH_RE` that `speechSynthesis` / `SpeechSynthesisUtterance` never reappear in `src/`. All voice stingers (`MISSION_START`, `BOSS_WARNING`, `FEVER_OVERHEAT`, `HEAVY_DURIAN_WEAPON`, `CLEAR_VICTORY`, `THANK_YOU_POW`, `GAME_OVER`) are synthesized via formant-filtered oscillators in `src/audio/foley.js`.
+- **Headless Resilience**: `DSPSynth`, `adaptive_bgm`, and `foley` degrade cleanly into no-ops when `window.AudioContext` is null/absent.
+
+### 3.5 Bosses, Game Feel & Roguelite Synergies
+- **5-Boss Choreography**: All 5 bosses (`kraken`, `naga`, `wafer`, `leviathan`, `emperor`) feature breakable sub-components (`createBossParts`), comic-slash letterboxed intros (`BOSS_INTRO_META`), color-coded attack telegraphs, phase transitions, and zoomed slow-motion finishers (`startBossFinisher`).
+- **6 Transformative Perks + 5 Synergies**: Beyond scalar upgrades, `orbit_satellites`, `thunder_coil`, `gravity_vortex`, `triple_deflect`, `slug_mechanic`, and `thermobaric_master` actively spawn orbiting satellites, electric pylons, bullet-pulling vortexes, piercing wok beams, nuclear eject blasts, and cluster sub-munitions, combining into 5 named Kopitiam Shop synergies (`PERK_SYNERGIES`).
+
+### 3.6 Autonomous Attract Mode & Reactive HUD
+- **Attract Mode (`src/sim/attract_ai.js`)**: Triggers after `8.0s` idle on the title screen, steering real simulation inputs to jump obstacles, parry bullets, ignite Bio-Gas + Red Prawn Thermobaric Blasts, and mount/eject vehicles for 60s+ without stalling, returning cleanly on any physical key/mouse/gamepad event.
+- **Reactive HUD (`src/ui.js`)**: Renders 6-mood hero portraits (`normal`, `grin`, `roaring`, `hurt`, `eating`, `overheat`), animated combo meter, weapon-slot cooldown/ammo polish, and an optional `[F3]` performance/FX status indicator.
+
+---
+
+## 4. Verification & GitHub Pages Readiness
+
+### Automated Verification Commands
+All checks run in `.github/workflows/ci.yml` on every push and PR to `main`:
+
+```bash
+python3 scripts/verify.py
+find src -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+for f in scripts/*.mjs; do node --check "$f"; done
+node scripts/smoke-test.mjs
+```
+
+### Coverage Summary
+- **`scripts/verify.py`**:
+  - Validates presence of all required root docs, 29 assets, and core modules.
+  - Validates PNG integrity, dimensions, and dark outline rules across all 23 sprite sheets via `scripts/normalize_sprites.py`.
+  - Recursively parses all 32 ES modules under `src/`, verifying every relative import/export symbol, rejecting `?v=` cache-busting query strings on internal imports, and banning `speechSynthesis`.
+- **`scripts/smoke-test.mjs`** (headless Node simulation without DOM/WebGL2/AudioContext):
+  - Deterministic seeded stepping & `window.__DURIAN_GAME__` snapshot/telemetry contract.
+  - All 5 Penang campaign missions, all 5 boss Phase 1 & Phase 2 state machines, breakable boss parts, telegraphs, intros, and slow-mo finishers.
+  - All 3 heroes, all 6 durian varieties, and all 3 chemical reactions (Thermobaric Blast, Chain Lightning, Cryo Shatter).
+  - Rideable Trishaw Slug & Wok-Mech, anti-air mortar, and Slug Eject.
+  - Transformative perks, 5 Kopitiam synergies, Endless Waves 1 & 5, and 5-Boss Rush.
+  - WebGL2 shader pipeline uniforms, lighting buffer (`MAX_LIGHTS = 32`), water regions, `[V]` preset cycling, and Canvas 2D fallback.
+  - Verlet chain stability, destructible street props, overhead cable impulses, DSP synth/adaptive BGM/formant voice safety, and Attract Mode 60s+ stability & physical-input handoff.
+
+### Deployment Readiness
+- **Static Publishing**: `.github/workflows/pages.yml` publishes the repository root directly to GitHub Pages with zero build step, zero bundler, and zero external CDN or runtime dependencies.
+- **Cross-Platform Pixel UI**: All HUD stars, trophies, durian icons, and reactive portraits are drawn procedurally on canvas (`drawPixelStar`, `drawPixelTrophy`, `drawDurianBall`), avoiding OS-dependent emoji rendering glitches.

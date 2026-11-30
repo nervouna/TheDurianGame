@@ -26,14 +26,16 @@ This repository is developed with the `orchestrate` skill (`~/.gemini/config/ski
   - Pure native ES Modules (`<script type="module">`), HTML5 Canvas 2D + WebGL2, and Web Audio API.
   - Zero npm build step and zero third-party runtime dependencies so `.github/workflows/pages.yml` can publish static files directly.
   - Logical arcade coordinate space is `512x288`, rendered onto a `1024x576` (2x) HD display surface with crisp pixel art (`imageSmoothingEnabled = false`).
-- **Current v1.1 layout**:
-  - `index.html`: Arcade cabinet shell and controls bar.
-  - `src/game.js`: Monolithic main loop, physics, combat, enemy/boss AI, and `window.__DURIAN_GAME__` headless test bridge (targeted for modular split in M1).
-  - `src/assets.js`, `src/pixel_engine.js`, `src/art_penang.js`, `src/sprites.js`, `src/ui.js`: Asset loading, offscreen baking, parallax, entity, and HUD rendering.
-  - `src/bgm.js`, `src/audio.js`: Web Audio sequencer and SFX (targeted for full DSP replacement in M4; do not add new `window.speechSynthesis` usage).
-  - `src/world.js`, `src/progression.js`: Durian arsenal, 5 Penang stages, Endless/Boss Rush builders, heroes, perks, shop, achievements, codex, and `localStorage` save state.
-  - `assets/bg/`, `assets/sprites/`, `assets/banner.jpg`: 32-bit pixel art assets.
-  - `scripts/verify.py`, `scripts/smoke-test.mjs`: Automated structure/import validator and headless Node simulation test.
+- **Current v2.0 modular layout** (`32` native ES modules under `src/`):
+  - `index.html`: Arcade cabinet shell, CRT scanlines overlay, and v2.0 controls bar (`[V]` shader presets, `[F3]` HUD perf/FX toggle).
+  - `src/game.js`: Thin composition root (`~76` lines) wiring assets, input, pipeline, inspection bridge, and fixed-timestep loop.
+  - `src/core/` (`loop.js`, `input.js`, `state.js`, `bridge.js`): Fixed `1/60s` accumulator, director camera, hitstop/time-scale, keyboard/mouse/gamepad input + `100ms` coyote / `120ms` jump buffer, deterministic PRNG state, and `window.__DURIAN_GAME__` inspection & telemetry bridge.
+  - `src/sim/` (`player.js`, `combat.js`, `enemies.js`, `bosses.js`, `vehicles.js`, `props.js`, `verlet_chain.js`, `cables.js`, `perks.js`, `menus.js`, `attract_ai.js`): Decoupled gameplay simulation — hero physics, Verlet flail chains, elemental chemical combos, 8 enemy types, 5-boss choreography with telegraphs/breakable parts/finishers, Trishaw Slug & Wok-Mech vehicles, destructible Penang stalls & overhead lantern cables, 14 perks + 5 Kopitiam synergies, menu state machine, and autonomous Arcade AI Attract Mode.
+  - `src/render/` (`webgl_pipeline.js`, `lights.js`, `renderer.js`, `animation.js`): Dual-layer Canvas 2D + WebGL2 compositor (`FULL` / `CLEAN` / `RAW` presets via `[V]`), 32-light uniform lighting buffer, selective emissive bloom, Chew Jetty & Penang Ferry Strait water reflections, shockwave UV distortion, chromatic aberration, hybrid pose animation, and seamless Canvas 2D fallback.
+  - `src/audio/` (`dsp_synth.js`, `adaptive_bgm.js`, `foley.js`): 48-voice YM2610-inspired FM/waveshaper/reverb DSP synthesizer, 8-track 64-step adaptive multi-stem soundtrack, and layered procedural foley + formant voice synth (zero `window.speechSynthesis`).
+  - Top-level `src/` support modules (`assets.js`, `pixel_engine.js`, `art_penang.js`, `sprites.js`, `ui.js`, `audio.js`, `bgm.js`, `world.js`, `progression.js`): 32-bit asset baking, offscreen explosions/debris, Penang parallax backdrops, entity/HUD/reactive portrait rendering, audio facade, 6 durian varieties & 5 campaign builders, heroes, shop, achievements, codex, and `localStorage` save state.
+  - `assets/bg/`, `assets/sprites/`, `assets/banner.jpg`: 5 seamless Penang parallax backgrounds, 23 32-bit pixel sprite sheets, and showcase banner.
+  - `scripts/verify.py`, `scripts/smoke-test.mjs`, `scripts/normalize_sprites.py`: Recursive ES module & PNG integrity verifier, deterministic headless Node simulation test suite, and zero-dependency sprite-sheet normalizer/validator.
 
 ## Build, Verification, and Local Preview
 
