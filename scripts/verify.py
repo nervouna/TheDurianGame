@@ -81,6 +81,15 @@ IMPORT_RE = re.compile(
     re.MULTILINE,
 )
 FORBIDDEN_SPEECH_RE = re.compile(r"speechSynthesis|SpeechSynthesisUtterance")
+FORBIDDEN_CTX_RE = re.compile(r"\bctx\.")
+SIM_DIR = (ROOT / "src" / "sim").resolve()
+RENDER_DIR = (ROOT / "src" / "render").resolve()
+FORBIDDEN_SIM_PRESENTATION_FILES = {
+    (ROOT / "src" / "sprites.js").resolve(),
+    (ROOT / "src" / "ui.js").resolve(),
+    (ROOT / "src" / "art_penang.js").resolve(),
+    (ROOT / "src" / "pixel_engine.js").resolve(),
+}
 
 
 def strip_query(ref: str) -> str:
@@ -178,6 +187,10 @@ def format_rel(path: Path) -> str:
         return str(path)
 
 
+def is_forbidden_sim_target(target: Path) -> bool:
+    return target.is_relative_to(RENDER_DIR) or target in FORBIDDEN_SIM_PRESENTATION_FILES
+
+
 def validate_module_ref(
     src_file: Path,
     spec: str,
@@ -197,6 +210,12 @@ def validate_module_ref(
         errors.append(f"{rel_src}: relative ES module specifier '{spec}' must end with '.js'")
         return
     target = (src_file.parent / clean_spec).resolve()
+    if src_file.is_relative_to(SIM_DIR) and is_forbidden_sim_target(target):
+        errors.append(
+            f"{rel_src}: simulation/presentation boundary violation: "
+            f"src/sim/ must not import or re-export '{format_rel(target)}' ('{spec}')"
+        )
+        return
     if not target.is_file():
         errors.append(f"{rel_src}: broken module reference '{spec}'")
         return
@@ -246,6 +265,13 @@ def main() -> int:
             )
         text = strip_js_comments(raw_text)
         stripped_texts[resolved_jf] = text
+        if resolved_jf.is_relative_to(SIM_DIR):
+            for match in FORBIDDEN_CTX_RE.finditer(text):
+                line_no = text.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{format_rel(jf)}:{line_no}: simulation/presentation boundary violation: "
+                    f"forbidden 2D canvas context reference '{match.group(0)}'"
+                )
 
         exported = set(DECL_EXPORT_RE.findall(text))
         if DEFAULT_EXPORT_RE.search(text):

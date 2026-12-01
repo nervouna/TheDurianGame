@@ -160,9 +160,10 @@ const {
   buildStageCables,
   applyCableImpulse,
   updateCables,
-  drawCables,
   getCableLightEmitters
 } = await import('../src/sim/cables.js');
+const { drawCables } = await import('../src/render/cables_fx.js');
+const { drawPerkEffects } = await import('../src/render/perk_fx.js');
 const { hdAssets } = await import('../src/assets.js');
 const {
   getArtCache,
@@ -3729,6 +3730,7 @@ function createMockAudioContext(sampleRate = 44100) {
     assertValidLightPack(perkLights, 'perks-all-active');
     const mockPerkSceneCtx = makeMockCanvas(1024, 576).getContext('2d');
     renderScene(mockPerkSceneCtx, 1024, 576);
+    drawPerkEffects(mockPerkSceneCtx, G.time);
 
     // Kopitiam Shop render with active synergy header pill + draft synergy callout badge
     api.openShopPreview();

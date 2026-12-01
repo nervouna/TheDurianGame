@@ -39,7 +39,7 @@ import {
   createHeroAnimState,
   resetHeroAnim,
   updateHeroAnim
-} from '../render/animation.js';
+} from './animation_state.js';
 import {
   tryMountOrEjectVehicle,
   updateMountedVehicle,
