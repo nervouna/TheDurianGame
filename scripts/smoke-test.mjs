@@ -143,6 +143,7 @@ const {
   collectFrameShockwaves
 } = await import('../src/render/lights.js');
 const {
+  COMPOSITOR_FRAGMENT_SHADER,
   computeWaterRegion: pipelineComputeWaterRegion,
   syncScanlinesOverlay
 } = await import('../src/render/webgl_pipeline.js');
@@ -177,12 +178,15 @@ const {
 } = await import('../src/sim/cables.js');
 const { drawCables } = await import('../src/render/cables_fx.js');
 const { drawPerkEffects } = await import('../src/render/perk_fx.js');
-const { hdAssets } = await import('../src/assets.js');
+const { BG_MANIFEST, SPRITE_MANIFEST, hdAssets } = await import('../src/assets.js');
 const {
   TRANSITION_WORLD_X,
   PLATFORM_THEMES,
   resolvePlatformTheme,
-  renderStagePlatforms
+  computeJettyBackdropBlend,
+  renderPenangParallax,
+  renderStagePlatforms,
+  renderPenangGroundAndForeground
 } = await import('../src/art_penang.js');
 const { buildCampaignStage } = await import('../src/world.js');
 const {
@@ -5376,6 +5380,196 @@ function createMockAudioContext(sampleRate = 44100) {
         if (prev === undefined) delete hdAssets.sprites[key];
         else hdAssets.sprites[key] = prev;
       }
+    }
+  }
+
+  // 25. V21-5 Chew Jetty Backdrop Crossfade, Non-Grid Water Glints & Pier Entrance Seam
+  {
+    assert(
+      BG_MANIFEST.chewjetty === './assets/bg/bg_chewjetty.jpg',
+      `Expected BG_MANIFEST.chewjetty registration, got ${BG_MANIFEST.chewjetty}`
+    );
+    assert(
+      SPRITE_MANIFEST.prop_jetty_gate === './assets/sprites/prop_jetty_gate.png',
+      `Expected SPRITE_MANIFEST.prop_jetty_gate registration, got ${SPRITE_MANIFEST.prop_jetty_gate}`
+    );
+
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    assert(fs.existsSync(path.join(repoRoot, 'assets/bg/bg_chewjetty.jpg')), 'Missing assets/bg/bg_chewjetty.jpg');
+    assert(fs.existsSync(path.join(repoRoot, 'assets/sprites/prop_jetty_gate.png')), 'Missing assets/sprites/prop_jetty_gate.png');
+
+    assert(computeJettyBackdropBlend(0, 512) === 0, 'Backdrop blend should be 0 well before transitionWorldX');
+    assert(
+      computeJettyBackdropBlend(TRANSITION_WORLD_X - 400, 512) === 0,
+      'Backdrop blend should be 0 before the 200px transition window'
+    );
+    assert(
+      Math.abs(computeJettyBackdropBlend(TRANSITION_WORLD_X - 256, 512) - 0.5) < 1e-6,
+      'Backdrop blend should be 0.5 when view center aligns with transitionWorldX'
+    );
+    assert(
+      computeJettyBackdropBlend(TRANSITION_WORLD_X, 512) === 1,
+      'Backdrop blend should be 1 once view center passes transitionWorldX + 100'
+    );
+    assert(
+      computeJettyBackdropBlend(TRANSITION_WORLD_X + 300, 512) === 1,
+      'Backdrop blend should stay 1 well after transitionWorldX'
+    );
+
+    const savedGeorgetownBg = hdAssets.bgs.georgetown;
+    const savedChewJettyBg = hdAssets.bgs.chewjetty;
+    const savedGateSprite = hdAssets.sprites.prop_jetty_gate;
+    try {
+      const mockGtBg = { id: 'gt', width: 2048, height: 576 };
+      const mockCjBg = { id: 'cj', width: 2048, height: 576 };
+      hdAssets.bgs.georgetown = mockGtBg;
+      hdAssets.bgs.chewjetty = mockCjBg;
+
+      const makeSceneSpy = () => {
+        const fills = [];
+        const drawImages = [];
+        const base = makeMockCanvas(512, 288).getContext('2d');
+        let currentFill = '';
+        let currentAlpha = 1;
+        const ctx = {
+          ...base,
+          set fillStyle(v) {
+            currentFill = String(v);
+          },
+          get fillStyle() {
+            return currentFill;
+          },
+          set globalAlpha(v) {
+            currentAlpha = Number(v);
+          },
+          get globalAlpha() {
+            return currentAlpha;
+          },
+          fillRect(x, y, w, h) {
+            fills.push({ x, y, w, h, color: currentFill, alpha: currentAlpha });
+          },
+          drawImage(img, ...rest) {
+            drawImages.push({ img, rest, alpha: currentAlpha });
+          }
+        };
+        return { ctx, fills, drawImages };
+      };
+
+      const earlyParallax = makeSceneSpy();
+      renderPenangParallax(earlyParallax.ctx, 0, 512, 288, GROUND_Y, 0, 'georgetown');
+      assert(
+        earlyParallax.drawImages.length > 0 && earlyParallax.drawImages.every((d) => d.img === mockGtBg),
+        'Early georgetown should draw only bg_georgetown'
+      );
+
+      const midParallax = makeSceneSpy();
+      renderPenangParallax(midParallax.ctx, TRANSITION_WORLD_X - 256, 512, 288, GROUND_Y, 0, 'georgetown');
+      assert(
+        midParallax.drawImages.some((d) => d.img === mockGtBg && d.alpha === 1) &&
+          midParallax.drawImages.some((d) => d.img === mockCjBg && Math.abs(d.alpha - 0.5) < 1e-6),
+        'Mid-transition georgetown should crossfade bg_georgetown and bg_chewjetty at ~0.5 alpha'
+      );
+      assert(midParallax.ctx.globalAlpha === 1, 'renderPenangParallax must restore globalAlpha to 1');
+
+      const lateParallax = makeSceneSpy();
+      renderPenangParallax(lateParallax.ctx, TRANSITION_WORLD_X + 100, 512, 288, GROUND_Y, 0, 'georgetown');
+      assert(
+        lateParallax.drawImages.length > 0 && lateParallax.drawImages.every((d) => d.img === mockCjBg),
+        'Post-transition georgetown should draw only bg_chewjetty'
+      );
+
+      const coolColors = new Set(['#90e0ef', '#caf0f8', '#e0fbfc', '#ffffff']);
+      const warmColors = new Set(['#f4a261', '#ffd166', '#fde68a']);
+      const seedBeforeRender = G.seed;
+      const expectedNextRng = (() => {
+        const s = seedBeforeRender;
+        const v = rng();
+        api.setSeed(s);
+        return v;
+      })();
+
+      // Chew Jetty water + HD pier gate check
+      hdAssets.sprites.prop_jetty_gate = { normal: { id: 'gate', width: 144, height: 142 } };
+      const jettyCamX = TRANSITION_WORLD_X - 80;
+      const jettySpy = makeSceneSpy();
+      renderPenangGroundAndForeground(jettySpy.ctx, jettyCamX, 512, 288, GROUND_Y, 1.35, 'georgetown');
+
+      const jettyWaterGlints = jettySpy.fills.filter((f) => f.y >= GROUND_Y + 10 && f.y < 288);
+      const jettyCoolGlints = jettyWaterGlints.filter((f) => coolColors.has(f.color));
+      const jettyWarmGlints = jettyWaterGlints.filter((f) => warmColors.has(f.color));
+      assert(
+        jettyCoolGlints.length >= 12,
+        `Expected >= 12 cool water glints in Chew Jetty, got ${jettyCoolGlints.length}`
+      );
+      assert(
+        jettyWarmGlints.length < jettyWaterGlints.length * 0.45,
+        `Warm sunset glints should be localized under sun column, got ${jettyWarmGlints.length}/${jettyWaterGlints.length}`
+      );
+      const yellowWaterDashes = jettyWaterGlints.filter((f) => f.color === '#ffd166' && f.w === 6 && f.h === 1);
+      const regular18Spacing =
+        yellowWaterDashes.length >= 4 &&
+        yellowWaterDashes.every((f, idx) => idx === 0 || Math.abs(f.x - yellowWaterDashes[idx - 1].x - 18) <= 2);
+      assert(!regular18Spacing, 'Chew Jetty water must not emit regular 18px #ffd166 dashes');
+
+      const expectedGateX = Math.round(TRANSITION_WORLD_X - jettyCamX) - 20;
+      const hdGateCall = jettySpy.drawImages.find((d) => d.img?.id === 'gate');
+      assert(Boolean(hdGateCall), 'Expected prop_jetty_gate sprite draw call at Chew Jetty entrance');
+      assert(
+        hdGateCall.rest[4] === expectedGateX &&
+          hdGateCall.rest[5] === GROUND_Y + 1 - 71 &&
+          hdGateCall.rest[6] === 72 &&
+          hdGateCall.rest[7] === 71,
+        `Expected 0.5x gate draw at (${expectedGateX}, ${GROUND_Y + 1 - 71}, 72, 71), got ${JSON.stringify(hdGateCall.rest)}`
+      );
+
+      // Fallback pier gate check when HD sprite is absent
+      delete hdAssets.sprites.prop_jetty_gate;
+      const fallbackSpy = makeSceneSpy();
+      renderPenangGroundAndForeground(fallbackSpy.ctx, jettyCamX, 512, 288, GROUND_Y, 1.35, 'georgetown');
+      const fallbackGateFills = fallbackSpy.fills.filter(
+        (f) => f.x >= expectedGateX && f.x <= expectedGateX + 72 && f.y >= GROUND_Y - 71 && f.y < GROUND_Y
+      );
+      assert(
+        fallbackGateFills.length >= 8,
+        `Expected procedural pier gate fallback geometry at x=${expectedGateX}, got ${fallbackGateFills.length} rects`
+      );
+
+      // Ferry Strait water glints: cool highlights only, zero #ffd166 dashes
+      const ferrySpy = makeSceneSpy();
+      renderPenangGroundAndForeground(ferrySpy.ctx, 200, 512, 288, GROUND_Y, 1.35, 'ferry_strait');
+      const ferryWaterGlints = ferrySpy.fills.filter((f) => f.y >= GROUND_Y + 10 && f.y < 288);
+      const ferryCoolGlints = ferryWaterGlints.filter((f) => coolColors.has(f.color));
+      const ferryYellowGlints = ferryWaterGlints.filter((f) => f.color === '#ffd166');
+      assert(
+        ferryCoolGlints.length >= 16,
+        `Expected >= 16 cool water glints in Ferry Strait, got ${ferryCoolGlints.length}`
+      );
+      assert(
+        ferryYellowGlints.length === 0,
+        `Ferry Strait water must have zero #ffd166 dashes, got ${ferryYellowGlints.length}`
+      );
+
+      // Verify simulation PRNG state untouched by rendering
+      assert(G.seed === seedBeforeRender, 'Rendering must not mutate PRNG seed');
+      assert(rng() === expectedNextRng, 'Rendering must not consume rng() values');
+      api.setSeed(seedBeforeRender);
+
+      // Verify WebGL2 water shader no longer uses periodic sampleUv.x * 56.0 yellow grid
+      assert(
+        !COMPOSITOR_FRAGMENT_SHADER.includes('sampleUv.x * 56.0'),
+        'WebGL2 water shader must not use periodic sampleUv.x * 56.0 glints'
+      );
+      assert(
+        !COMPOSITOR_FRAGMENT_SHADER.includes('uAtmoMode == 0 ? vec3(1.0, 0.80, 0.42)'),
+        'WebGL2 water shader must not apply full-width yellow tint across uAtmoMode == 0'
+      );
+    } finally {
+      if (savedGeorgetownBg === undefined) delete hdAssets.bgs.georgetown;
+      else hdAssets.bgs.georgetown = savedGeorgetownBg;
+      if (savedChewJettyBg === undefined) delete hdAssets.bgs.chewjetty;
+      else hdAssets.bgs.chewjetty = savedChewJettyBg;
+      if (savedGateSprite === undefined) delete hdAssets.sprites.prop_jetty_gate;
+      else hdAssets.sprites.prop_jetty_gate = savedGateSprite;
     }
   }
 
