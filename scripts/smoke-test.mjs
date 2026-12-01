@@ -179,6 +179,13 @@ const { drawCables } = await import('../src/render/cables_fx.js');
 const { drawPerkEffects } = await import('../src/render/perk_fx.js');
 const { hdAssets } = await import('../src/assets.js');
 const {
+  TRANSITION_WORLD_X,
+  PLATFORM_THEMES,
+  resolvePlatformTheme,
+  renderStagePlatforms
+} = await import('../src/art_penang.js');
+const { buildCampaignStage } = await import('../src/world.js');
+const {
   getArtCache,
   bakePropSprites,
   bakeDebris,
@@ -5200,6 +5207,175 @@ function createMockAudioContext(sampleRate = 44100) {
       G.fxPreset = savedState.fxPreset;
       G.showPerfHud = savedState.showPerfHud;
       api.setSeed(savedState.seed);
+    }
+  }
+
+  // 24. V21-4 Diegetic Platform Theme Resolution, Grounded Supports & 3-Slice Rendering
+  {
+    assert(
+      resolvePlatformTheme({ x: 260, style: 'awning' }, 'georgetown') === 'georgetown',
+      'Mission 1 early platform should resolve to georgetown'
+    );
+    assert(
+      resolvePlatformTheme({ x: TRANSITION_WORLD_X, style: 'awning' }, 'georgetown') === 'chewjetty',
+      'Mission 1 transition platform should resolve to chewjetty'
+    );
+    assert(
+      resolvePlatformTheme({ x: 2920, style: 'awning' }, 'georgetown') === 'chewjetty',
+      'Mission 1 jetty platform should resolve to chewjetty'
+    );
+    assert(
+      resolvePlatformTheme({ x: 420, style: 'temple' }, 'penang_hill') === 'kekloksi',
+      'Mission 2 platform should resolve to kekloksi'
+    );
+    assert(
+      resolvePlatformTheme({ x: 740, style: 'cyber' }, 'bayan_lepas') === 'bayanlepas',
+      'Mission 3 platform should resolve to bayanlepas'
+    );
+    assert(
+      resolvePlatformTheme({ x: 260, style: 'cyber' }, 'ferry_strait') === 'ferry',
+      'Mission 4 platform should resolve to ferry even when world.js style is cyber'
+    );
+    assert(
+      resolvePlatformTheme({ x: 320, style: 'orchard' }, 'balik_pulau') === 'orchard',
+      'Mission 5 orchard platform should resolve to orchard'
+    );
+    assert(
+      resolvePlatformTheme({ x: 2820, style: 'cyber' }, 'balik_pulau') === 'hive',
+      'Mission 5 late platform should resolve to hive even when world.js style is cyber'
+    );
+    assert(
+      resolvePlatformTheme({ x: 100 }, 'unknown_biome') === 'georgetown',
+      'Unknown biome should fall back to georgetown'
+    );
+
+    const expectedDeckTopY = {
+      georgetown: 3,
+      chewjetty: 2,
+      kekloksi: 7,
+      bayanlepas: 3,
+      ferry: 16,
+      orchard: 7,
+      hive: 4
+    };
+    for (const [theme, deckTopY] of Object.entries(expectedDeckTopY)) {
+      assert(
+        PLATFORM_THEMES[theme]?.deckTopY === deckTopY,
+        `Expected PLATFORM_THEMES.${theme}.deckTopY === ${deckTopY}, got ${PLATFORM_THEMES[theme]?.deckTopY}`
+      );
+    }
+
+    const makePlatformSpy = () => {
+      const fills = [];
+      const drawImages = [];
+      const base = makeMockCanvas(512, 288).getContext('2d');
+      let currentFill = '';
+      const ctx = {
+        ...base,
+        set fillStyle(v) {
+          currentFill = String(v);
+        },
+        get fillStyle() {
+          return currentFill;
+        },
+        fillRect(x, y, w, h) {
+          fills.push({ x, y, w, h, color: currentFill });
+        },
+        drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh) {
+          drawImages.push({ img, sx, sy, sw, sh, dx, dy, dw, dh, fillsBefore: fills.length });
+        }
+      };
+      return { ctx, fills, drawImages };
+    };
+
+    for (let m = 0; m < 5; m++) {
+      const stage = buildCampaignStage(m);
+      const biome = stage.meta.biome;
+      for (const pl of stage.platforms) {
+        const spy = makePlatformSpy();
+        renderStagePlatforms(spy.ctx, [pl], pl.x - 40, biome, 0.25);
+        assert(spy.fills.length > 0, `Fallback mode should draw platform & supports for mission ${m + 1}`);
+        if (biome === 'balik_pulau') {
+          assert(
+            !spy.fills.some((f) => f.color === '#a3e635' || f.color === '#84cc16'),
+            'Balik Pulau fallback must not use pulsing neon lime strips'
+          );
+        }
+        if (biome !== 'bayan_lepas') {
+          assert(
+            !spy.fills.some((f) => f.color === '#ffbe0b'),
+            `Biome ${biome} fallback must not use Bayan Lepas hazard yellow`
+          );
+        }
+      }
+    }
+
+    const mockDims = {
+      georgetown: { w: 208, h: 82 },
+      chewjetty: { w: 208, h: 108 },
+      kekloksi: { w: 220, h: 45 },
+      bayanlepas: { w: 208, h: 43 },
+      ferry: { w: 220, h: 83 },
+      orchard: { w: 220, h: 95 },
+      hive: { w: 220, h: 83 }
+    };
+    const savedSprites = {};
+    for (const cfg of Object.values(PLATFORM_THEMES)) {
+      savedSprites[cfg.key] = hdAssets.sprites[cfg.key];
+    }
+    try {
+      for (const [theme, cfg] of Object.entries(PLATFORM_THEMES)) {
+        const dims = mockDims[theme];
+        hdAssets.sprites[cfg.key] = { normal: { width: dims.w, height: dims.h } };
+      }
+
+      const testCases = [
+        { biome: 'georgetown', pl: { x: 260, y: 178, w: 86 }, theme: 'georgetown' },
+        { biome: 'georgetown', pl: { x: 2560, y: 180, w: 86 }, theme: 'chewjetty' },
+        { biome: 'penang_hill', pl: { x: 280, y: 176, w: 92 }, theme: 'kekloksi' },
+        { biome: 'bayan_lepas', pl: { x: 740, y: 168, w: 180 }, theme: 'bayanlepas' },
+        { biome: 'ferry_strait', pl: { x: 1440, y: 170, w: 116 }, theme: 'ferry' },
+        { biome: 'balik_pulau', pl: { x: 840, y: 168, w: 104 }, theme: 'orchard' },
+        { biome: 'balik_pulau', pl: { x: 2820, y: 170, w: 100 }, theme: 'hive' }
+      ];
+
+      for (const tc of testCases) {
+        const cfg = PLATFORM_THEMES[tc.theme];
+        const spy = makePlatformSpy();
+        renderStagePlatforms(spy.ctx, [tc.pl], tc.pl.x - 40, tc.biome, 0);
+        assert(
+          spy.drawImages.length >= 3,
+          `Expected >= 3 3-slice drawImage calls for ${tc.theme}, got ${spy.drawImages.length}`
+        );
+        assert(
+          spy.drawImages[0].fillsBefore > 0,
+          `Expected grounded support fillRect calls before 3-slice sprite for ${tc.theme}`
+        );
+        const expectedDrawY = Math.round(tc.pl.y - cfg.deckTopY * 0.5);
+        const totalDrawnW = spy.drawImages.reduce((acc, call) => acc + call.dw, 0);
+        assert(
+          totalDrawnW === tc.pl.w,
+          `Expected 3-slice total width ${tc.pl.w} for ${tc.theme}, got ${totalDrawnW}`
+        );
+        for (const call of spy.drawImages) {
+          assert(
+            call.dy === expectedDrawY,
+            `Expected 3-slice dy=${expectedDrawY} for ${tc.theme}, got ${call.dy}`
+          );
+        }
+        for (let i = 1; i < spy.drawImages.length - 1; i++) {
+          const midCall = spy.drawImages[i];
+          assert(
+            midCall.sw === Math.round(midCall.dw * 2),
+            `Expected unstretched 2:1 middle slice for ${tc.theme}, got sw=${midCall.sw}, dw=${midCall.dw}`
+          );
+        }
+      }
+    } finally {
+      for (const [key, prev] of Object.entries(savedSprites)) {
+        if (prev === undefined) delete hdAssets.sprites[key];
+        else hdAssets.sprites[key] = prev;
+      }
     }
   }
 

@@ -16,6 +16,19 @@ import {
   shadedCylinder
 } from './pixel_engine.js';
 import { hdAssets } from './assets.js';
+import { GROUND_Y } from './world.js';
+
+export const TRANSITION_WORLD_X = (13 * 128) / 0.68;
+
+export const PLATFORM_THEMES = {
+  georgetown: { key: 'platform_georgetown', deckTopY: 3, capSrcW: 48 },
+  chewjetty: { key: 'platform_chewjetty', deckTopY: 2, capSrcW: 52 },
+  kekloksi: { key: 'platform_kekloksi', deckTopY: 7, capSrcW: 48 },
+  bayanlepas: { key: 'platform_bayanlepas', deckTopY: 3, capSrcW: 48 },
+  ferry: { key: 'platform_ferry', deckTopY: 16, capSrcW: 48 },
+  orchard: { key: 'platform_orchard', deckTopY: 7, capSrcW: 52 },
+  hive: { key: 'platform_hive', deckTopY: 4, capSrcW: 48 }
+};
 
 let envCache = null;
 
@@ -821,55 +834,321 @@ export function renderPenangParallax(ctx, camX, W, H, groundY, time, biome = 'ge
   }
 }
 
+export function resolvePlatformTheme(pl, biome) {
+  const pxX = Number(pl?.x) || 0;
+  if (biome === 'georgetown') {
+    return pxX >= TRANSITION_WORLD_X ? 'chewjetty' : 'georgetown';
+  }
+  if (biome === 'penang_hill') return 'kekloksi';
+  if (biome === 'bayan_lepas') return 'bayanlepas';
+  if (biome === 'ferry_strait') return 'ferry';
+  if (biome === 'balik_pulau') {
+    return pxX >= TRANSITION_WORLD_X ? 'hive' : 'orchard';
+  }
+  return 'georgetown';
+}
+
+function drawVerticalColumn(ctx, x, topY, botY, width, palette) {
+  const h = Math.round(botY - topY);
+  if (h <= 0 || width < 3) return;
+  const rx = Math.round(x);
+  const ry = Math.round(topY);
+  const [outer, hi, mid, dark] = palette;
+  px(ctx, rx, ry, width, h, outer);
+  px(ctx, rx + 1, ry, 1, h, hi);
+  if (width > 4) {
+    px(ctx, rx + 2, ry, width - 4, h, mid);
+  }
+  if (width >= 4) {
+    px(ctx, rx + width - 2, ry, 1, h, dark);
+  }
+}
+
+function drawSegmentedStalk(ctx, centerX, topY, botY, width, palette, phase, nodeCol = null) {
+  const startY = Math.round(topY);
+  const endY = Math.round(botY);
+  if (endY <= startY) return;
+  const stepH = 6;
+  let step = 0;
+  for (let sy = startY; sy < endY; sy += stepH) {
+    const segH = Math.min(stepH, endY - sy);
+    const sway = Math.round(Math.sin(step * 1.15 + phase) * 1);
+    const sx = Math.round(centerX - width * 0.5 + sway);
+    drawVerticalColumn(ctx, sx, sy, sy + segH, width, palette);
+    if (nodeCol && step % 2 === 1 && segH >= 3) {
+      px(ctx, sx + 1, sy + 2, Math.max(1, width - 2), 1, nodeCol);
+    }
+    step++;
+  }
+}
+
+function drawDiagonalBeam(ctx, x1, y1, x2, y2, thickness, color, outlineColor) {
+  ctx.save();
+  ctx.lineCap = 'square';
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = thickness + 2;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(x1), Math.round(y1));
+  ctx.lineTo(Math.round(x2), Math.round(y2));
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = thickness;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(x1), Math.round(y1));
+  ctx.lineTo(Math.round(x2), Math.round(y2));
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPlatformSupports(ctx, x, y, w, theme) {
+  const groundY = GROUND_Y;
+  if (theme === 'georgetown') {
+    const leftX = x + 4;
+    const rightX = x + w - 8;
+    const topY = y + 18;
+    const plateH = Math.min(22, Math.max(4, groundY - topY));
+    for (const cx of [leftX, rightX]) {
+      px(ctx, cx - 1, topY, 6, plateH, '#140f1d');
+      px(ctx, cx, topY + 1, 4, Math.max(1, plateH - 2), '#2b2233');
+      drawVerticalColumn(ctx, cx, topY, groundY, 4, ['#140f1d', '#543c35', '#3d2a26', '#251a1d']);
+      px(ctx, cx - 1, groundY - 3, 6, 3, '#140f1d');
+      px(ctx, cx, groundY - 2, 4, 2, '#3c3144');
+    }
+    return;
+  }
+
+  if (theme === 'chewjetty') {
+    const leftX = x + 6;
+    const rightX = x + w - 12;
+    const topY = y + 44;
+    const botY = groundY + 4;
+    if (botY - topY >= 10 && w >= 64) {
+      drawDiagonalBeam(ctx, leftX + 3, topY + 4, rightX + 3, botY - 6, 2, '#582f0e', '#140f1d');
+      drawDiagonalBeam(ctx, rightX + 3, topY + 4, leftX + 3, botY - 6, 2, '#582f0e', '#140f1d');
+    }
+    for (const sx of [leftX, rightX]) {
+      drawVerticalColumn(ctx, sx, topY, botY, 6, ['#140f1d', '#8a5f38', '#6b4628', '#432818']);
+      px(ctx, sx + 1, groundY - 4, 4, 7, '#2d6a4f');
+      px(ctx, sx + 1, groundY - 2, 4, 2, '#40916c');
+    }
+    return;
+  }
+
+  if (theme === 'kekloksi') {
+    const leftX = x + 13;
+    const rightX = x + w - 19;
+    const topY = y + 14;
+    for (const pxPos of [leftX, rightX]) {
+      drawVerticalColumn(ctx, pxPos, topY, groundY, 6, ['#140f1d', '#d62828', '#9b2226', '#590d22']);
+      px(ctx, pxPos + 1, topY + 3, 4, 2, '#d97706');
+      px(ctx, pxPos + 1, topY + 3, 2, 1, '#fde047');
+      px(ctx, pxPos - 2, groundY - 5, 10, 5, '#140f1d');
+      px(ctx, pxPos - 1, groundY - 4, 8, 3, '#6c757d');
+      px(ctx, pxPos - 1, groundY - 4, 8, 1, '#adb5bd');
+    }
+    return;
+  }
+
+  if (theme === 'bayanlepas') {
+    const leftX = x + 5;
+    const rightX = x + w - 11;
+    const topY = y + 16;
+    if (y < 145) {
+      for (const rx of [x + 6, x + w - 8]) {
+        px(ctx, rx, 0, 2, y, '#140f1d');
+        px(ctx, rx, 0, 1, y, '#6c757d');
+        for (let ly = 4; ly < y; ly += 6) {
+          px(ctx, rx, ly, 2, 1, '#adb5bd');
+        }
+      }
+    }
+    for (const cx of [leftX, rightX]) {
+      drawVerticalColumn(ctx, cx, topY, groundY, 6, ['#140f1d', '#495867', '#2b3544', '#1d2633']);
+      for (let ry = topY + 6; ry < groundY - 6; ry += 10) {
+        px(ctx, cx + 2, ry, 2, 1, '#778da9');
+      }
+      px(ctx, cx - 2, groundY - 4, 10, 4, '#140f1d');
+      px(ctx, cx - 1, groundY - 3, 8, 2, '#495867');
+      px(ctx, cx + 2, groundY - 3, 2, 1, '#00b4d8');
+    }
+    return;
+  }
+
+  if (theme === 'ferry') {
+    const cols = w >= 96 ? [x + 8, x + Math.floor(w * 0.5) - 2, x + w - 13] : [x + 8, x + w - 13];
+    const topY = y + 28;
+    for (const cx of cols) {
+      drawVerticalColumn(ctx, cx, topY, groundY, 5, ['#140f1d', '#415a77', '#1d3557', '#0d1b2a']);
+      px(ctx, cx - 2, groundY - 4, 9, 4, '#140f1d');
+      px(ctx, cx - 1, groundY - 3, 7, 2, '#415a77');
+      px(ctx, cx + 1, groundY - 3, 3, 1, '#e9c46a');
+    }
+    return;
+  }
+
+  if (theme === 'orchard') {
+    const leftX = x + 19;
+    const rightX = x + w - 20;
+    const topY = y + 36;
+    drawSegmentedStalk(ctx, leftX, topY, groundY, 5, ['#140f1d', '#7f5539', '#5c3a21', '#3d2516'], 0.2);
+    drawSegmentedStalk(ctx, rightX, topY, groundY, 5, ['#140f1d', '#7f5539', '#5c3a21', '#3d2516'], 1.9);
+    for (const rx of [leftX, rightX]) {
+      px(ctx, rx - 5, groundY - 4, 10, 4, '#140f1d');
+      px(ctx, rx - 4, groundY - 3, 8, 3, '#3d2516');
+      px(ctx, rx - 3, groundY - 3, 4, 1, '#5c3a21');
+      px(ctx, rx - 4, groundY - 5, 3, 2, '#2d6a4f');
+      px(ctx, rx + 2, groundY - 5, 3, 2, '#2d6a4f');
+    }
+    return;
+  }
+
+  if (theme === 'hive') {
+    const leftX = x + 23;
+    const centerX = x + Math.floor(w * 0.5);
+    const rightX = x + w - 19;
+    drawSegmentedStalk(ctx, leftX, y + 24, groundY, 4, ['#140f1d', '#5a189a', '#3c096c', '#240046'], 0.4, '#4c6b22');
+    drawSegmentedStalk(ctx, centerX, y + 32, groundY, 4, ['#140f1d', '#5a189a', '#3c096c', '#240046'], 1.6, '#4c6b22');
+    drawSegmentedStalk(ctx, rightX, y + 28, groundY, 4, ['#140f1d', '#5a189a', '#3c096c', '#240046'], 2.8, '#4c6b22');
+    for (const tx of [leftX, centerX, rightX]) {
+      px(ctx, tx - 4, groundY - 3, 8, 3, '#140f1d');
+      px(ctx, tx - 3, groundY - 2, 6, 2, '#240046');
+    }
+  }
+}
+
+function drawPlatform3Slice(ctx, img, x, y, w, theme) {
+  const cfg = PLATFORM_THEMES[theme] || PLATFORM_THEMES.georgetown;
+  const sw = img.width;
+  const sh = img.height;
+  const drawY = Math.round(y - cfg.deckTopY * 0.5);
+  const drawH = Math.round(sh * 0.5);
+  const capSrcW = Math.min(cfg.capSrcW, Math.floor(sw * 0.4));
+  const capW = Math.min(Math.floor(w * 0.35), Math.round(capSrcW * 0.5));
+  const midSrcX = capSrcW;
+  const midSrcW = Math.max(2, sw - capSrcW * 2);
+  const midTotalW = Math.max(0, w - capW * 2);
+  const tileLogicalW = Math.max(1, Math.floor(midSrcW * 0.5));
+
+  if (capW > 0) {
+    ctx.drawImage(img, 0, 0, capSrcW, sh, x, drawY, capW, drawH);
+  }
+  let drawn = 0;
+  while (drawn < midTotalW) {
+    const stepLogical = Math.min(tileLogicalW, midTotalW - drawn);
+    const stepSrc = Math.max(1, Math.min(midSrcW, Math.round(stepLogical * 2)));
+    ctx.drawImage(img, midSrcX, 0, stepSrc, sh, x + capW + drawn, drawY, stepLogical, drawH);
+    drawn += stepLogical;
+  }
+  if (capW > 0) {
+    ctx.drawImage(img, sw - capSrcW, 0, capSrcW, sh, x + w - capW, drawY, capW, drawH);
+  }
+}
+
+function drawPlatformFallback(ctx, x, y, w, theme) {
+  if (theme === 'georgetown') {
+    px(ctx, x - 1, y - 1, w + 2, 12, '#140f1d');
+    px(ctx, x, y, w, 4, '#c85a3b');
+    px(ctx, x, y, w, 1, '#f4a261');
+    for (let sx = 0; sx < w; sx += 12) {
+      px(ctx, x + sx, y + 4, Math.min(6, w - sx), 6, '#d62828');
+      if (sx + 6 < w) {
+        px(ctx, x + sx + 6, y + 4, Math.min(6, w - sx - 6), 6, '#f8f9fa');
+      }
+    }
+    return;
+  }
+
+  if (theme === 'chewjetty') {
+    px(ctx, x - 1, y - 1, w + 2, 12, '#140f1d');
+    px(ctx, x, y, w, 6, '#8b5e34');
+    px(ctx, x, y, w, 2, '#a47148');
+    for (let pxX = x + 6; pxX < x + w - 2; pxX += 8) {
+      px(ctx, pxX, y + 1, 1, 5, '#432818');
+    }
+    px(ctx, x, y + 6, w, 4, '#582f0e');
+    return;
+  }
+
+  if (theme === 'kekloksi') {
+    px(ctx, x - 2, y - 3, 5, 4, '#eab308');
+    px(ctx, x + w - 3, y - 3, 5, 4, '#eab308');
+    px(ctx, x - 1, y - 1, w + 2, 11, '#140f1d');
+    px(ctx, x, y, w, 5, '#ca8a04');
+    for (let tx = x + 2; tx < x + w - 3; tx += 5) {
+      px(ctx, tx, y, 3, 4, '#eab308');
+      px(ctx, tx, y, 2, 1, '#fde047');
+    }
+    px(ctx, x + 2, y + 5, w - 4, 4, '#780000');
+    return;
+  }
+
+  if (theme === 'bayanlepas') {
+    px(ctx, x - 1, y - 1, w + 2, 12, '#140f1d');
+    px(ctx, x, y, w, 3, '#495057');
+    px(ctx, x, y, w, 1, '#adb5bd');
+    for (let hx = 0; hx < w; hx += 10) {
+      px(ctx, x + hx, y + 3, Math.min(5, w - hx), 3, '#ffbe0b');
+      if (hx + 5 < w) px(ctx, x + hx + 5, y + 3, Math.min(5, w - hx - 5), 3, '#212529');
+    }
+    px(ctx, x, y + 6, w, 4, '#343a40');
+    px(ctx, x + 4, y + 7, w - 8, 1, '#00b4d8');
+    return;
+  }
+
+  if (theme === 'ferry') {
+    px(ctx, x, y - 7, w, 7, '#140f1d');
+    px(ctx, x + 1, y - 6, w - 2, 1, '#adb5bd');
+    px(ctx, x + 1, y - 3, w - 2, 1, '#6c757d');
+    for (let rx = x + 3; rx < x + w - 3; rx += 14) {
+      px(ctx, rx, y - 6, 2, 6, '#adb5bd');
+    }
+    px(ctx, x - 1, y - 1, w + 2, 12, '#140f1d');
+    px(ctx, x, y, w, 4, '#5c6f7e');
+    px(ctx, x, y, w, 1, '#e9c46a');
+    px(ctx, x, y + 4, w, 3, '#ca8a04');
+    px(ctx, x, y + 7, w, 3, '#1d3557');
+    return;
+  }
+
+  if (theme === 'orchard') {
+    px(ctx, x - 1, y - 1, w + 2, 11, '#140f1d');
+    px(ctx, x, y, w, 5, '#5c3a21');
+    px(ctx, x + 2, y, w - 4, 2, '#7f5539');
+    px(ctx, x, y + 5, w, 4, '#3d2516');
+    px(ctx, x - 2, y + 1, 6, 5, '#2d6a4f');
+    px(ctx, x + w - 4, y + 1, 6, 5, '#2d6a4f');
+    return;
+  }
+
+  px(ctx, x - 1, y - 1, w + 2, 11, '#140f1d');
+  px(ctx, x, y, w, 4, '#3c096c');
+  px(ctx, x + 2, y, w - 4, 1, '#5a189a');
+  px(ctx, x, y + 4, w, 5, '#240046');
+  for (let vx = x + 8; vx < x + w - 10; vx += 18) {
+    px(ctx, vx, y + 4, 6, 2, '#4c6b22');
+  }
+}
+
 export function renderStagePlatforms(ctx, platforms, camX, biome, time) {
   if (!platforms || platforms.length === 0) return;
   ctx.save();
   ctx.translate(-Math.round(camX), 0);
 
   for (const pl of platforms) {
-    if (pl.x + pl.w < camX - 32 || pl.x > camX + 544) continue;
+    if (pl.x + pl.w < camX - 48 || pl.x > camX + 560) continue;
     const x = Math.round(pl.x);
     const y = Math.round(pl.y);
     const w = Math.round(pl.w);
+    const theme = resolvePlatformTheme(pl, biome);
+    const cfg = PLATFORM_THEMES[theme] || PLATFORM_THEMES.georgetown;
 
-    // Shadow underneath platform
-    px(ctx, x + 2, y + 8, w - 4, 4, 'rgba(0,0,0,0.38)');
+    drawPlatformSupports(ctx, x, y, w, theme);
 
-    if (pl.style === 'awning' || biome === 'georgetown') {
-      // Striped Heritage Shophouse Canvas Awning / Timber Jetty Deck!
-      px(ctx, x - 1, y - 1, w + 2, 10, '#140f1d');
-      for (let sx = 0; sx < w; sx += 12) {
-        const sw = Math.min(6, w - sx);
-        px(ctx, x + sx, y, sw, 7, '#d62828');
-        if (sx + 6 < w) {
-          px(ctx, x + sx + 6, y, Math.min(6, w - sx - 6), 7, '#f8f9fa');
-        }
-      }
-      px(ctx, x, y + 6, w, 2, '#9b2226');
-    } else if (pl.style === 'temple' || biome === 'penang_hill') {
-      // Kek Lok Si Carved Stone & Gold Ledge
-      px(ctx, x - 1, y - 1, w + 2, 11, '#140f1d');
-      px(ctx, x, y, w, 3, '#fef08a');
-      px(ctx, x, y + 3, w, 6, '#ca8a04');
-      for (let bx = x + 6; bx < x + w - 6; bx += 14) {
-        px(ctx, bx, y + 4, 6, 3, '#780000');
-      }
-    } else if (pl.style === 'cyber' || biome === 'bayan_lepas' || biome === 'ferry_strait') {
-      // Industrial Steel Catwalk with Hazard Stripes!
-      px(ctx, x - 1, y - 1, w + 2, 10, '#140f1d');
-      for (let hx = 0; hx < w; hx += 10) {
-        px(ctx, x + hx, y, Math.min(5, w - hx), 3, '#ffbe0b');
-        if (hx + 5 < w) px(ctx, x + hx + 5, y, Math.min(5, w - hx - 5), 3, '#212529');
-      }
-      px(ctx, x, y + 3, w, 5, '#495057');
-      px(ctx, x + 4, y + 5, w - 8, 2, '#00b4d8');
+    const hdPlatform = hdAssets.sprites[cfg.key]?.normal;
+    if (hdPlatform && hdPlatform.width > 0 && hdPlatform.height > 0) {
+      drawPlatform3Slice(ctx, hdPlatform, x, y, w, theme);
     } else {
-      // Balik Pulau Timber / Alien Hover Platform
-      const pulse = Math.floor(time * 8) % 2 === 0 ? '#a3e635' : '#84cc16';
-      px(ctx, x - 1, y - 1, w + 2, 10, '#140f1d');
-      px(ctx, x, y, w, 4, '#9c6644');
-      px(ctx, x, y + 4, w, 4, '#582f0e');
-      px(ctx, x + 6, y + 2, w - 12, 2, pulse);
+      drawPlatformFallback(ctx, x, y, w, theme);
     }
   }
   ctx.restore();
@@ -877,7 +1156,7 @@ export function renderStagePlatforms(ctx, platforms, camX, biome, time) {
 
 export function renderPenangGroundAndForeground(ctx, camX, W, H, groundY, time, biome = 'georgetown') {
   const env = ensureEnvBaked(W, H);
-  const transitionWorldX = (13 * 128) / 0.68; // ~2447px transition in hybrid stages
+  const transitionWorldX = TRANSITION_WORLD_X;
 
   // Animated sea water for Chew Jetty (georgetown late) & Ferry Strait (entire stage!)
   if (biome === 'georgetown' || biome === 'ferry_strait') {
