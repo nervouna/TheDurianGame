@@ -416,6 +416,18 @@ export function applyBootQueryParams(bridge, pipeline, renderFn) {
   const params = new URLSearchParams(window.location.search);
   let applied = false;
 
+  const perf = params.get('perf');
+  if (perf !== null) {
+    const normalizedPerf = perf.trim().toLowerCase();
+    if (normalizedPerf === '1' || normalizedPerf === 'true') {
+      G.showPerfHud = true;
+      applied = true;
+    } else if (normalizedPerf === '0' || normalizedPerf === 'false') {
+      G.showPerfHud = false;
+      applied = true;
+    }
+  }
+
   const fx = params.get('fx');
   if (fx) {
     if (bridge && typeof bridge.setFxPreset === 'function') {

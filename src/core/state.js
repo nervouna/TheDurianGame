@@ -56,7 +56,7 @@ export const G = {
   seed: null,
   fxPreset: 'FULL',
   renderBackend: 'canvas2d',
-  showPerfHud: true,
+  showPerfHud: false,
   attractMode: false,
   titleIdleTimer: 0,
 
