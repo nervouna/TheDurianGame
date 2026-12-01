@@ -4089,15 +4089,15 @@ function createMockAudioContext(sampleRate = 44100) {
     const hurtInvulnHero = { ...baseHero(), invuln: 0.8 };
     assert(getHeroPortraitMood(hurtInvulnHero, baseGs()) === 'hurt', 'Expected hurt mood via invuln > 0.6');
 
-    // 22b. Verify [F3] toggles G.showPerfHud cleanly
+    // 22b. Verify G.showPerfHud defaults to false and [F3] toggles false -> true -> false cleanly
     api.loadMission(0, 'ah_keong');
-    assert(G.showPerfHud === true, 'Expected G.showPerfHud to default to true');
+    assert(G.showPerfHud === false, 'Expected G.showPerfHud to default to false');
     tapKey('F3');
-    assert(G.showPerfHud === false, 'Expected F3 to toggle G.showPerfHud to false');
-    assert(G.toastText === 'PERF HUD: OFF', `Expected PERF HUD: OFF toast, got ${G.toastText}`);
-    tapKey('F3');
-    assert(G.showPerfHud === true, 'Expected second F3 to restore G.showPerfHud to true');
+    assert(G.showPerfHud === true, 'Expected F3 to toggle G.showPerfHud to true');
     assert(G.toastText === 'PERF HUD: ON', `Expected PERF HUD: ON toast, got ${G.toastText}`);
+    tapKey('F3');
+    assert(G.showPerfHud === false, 'Expected second F3 to restore G.showPerfHud to false');
+    assert(G.toastText === 'PERF HUD: OFF', `Expected PERF HUD: OFF toast, got ${G.toastText}`);
 
     // 22c. Verify drawHUD renders cleanly across all 3 heroes, all 6 moods, SSS combo, letterbox=1, and showPerfHud=true
     const makeSpyCtx = () => {
@@ -4194,8 +4194,15 @@ function createMockAudioContext(sampleRate = 44100) {
       );
     }
 
-    // Live renderUI integration check for [F3] toggle
+    // Live renderUI integration check for [F3] toggle (default hidden -> ON -> OFF)
     api.loadMission(0, 'ah_keong');
+    const liveSpyDefaultOff = makeSpyCtx();
+    renderUI(liveSpyDefaultOff.ctx, 1024, 576);
+    assert(
+      !liveSpyDefaultOff.texts.some((t) => t.txt.includes('FPS |')),
+      `Expected renderUI to hide perf pill by default when showPerfHud=false, saw=${JSON.stringify(liveSpyDefaultOff.texts)}`
+    );
+    tapKey('F3');
     const liveSpyOn = makeSpyCtx();
     renderUI(liveSpyOn.ctx, 1024, 576);
     assert(
@@ -4209,7 +4216,58 @@ function createMockAudioContext(sampleRate = 44100) {
       !liveSpyOff.texts.some((t) => t.txt.includes('FPS |')),
       'Expected renderUI to hide perf pill when showPerfHud=false'
     );
-    tapKey('F3');
+    assert(G.showPerfHud === false, 'Expected G.showPerfHud to remain false after toggle roundtrip');
+
+    // 22d. Verify ?perf boot query params via applyBootQueryParams
+    const prevPerfLoc = globalThis.window.location;
+    try {
+      let renderCount = 0;
+      const countRender = () => {
+        renderCount += 1;
+      };
+
+      globalThis.window.location = { search: '?perf=1' };
+      const appliedPerf1 = applyBootQueryParams(api, null, countRender);
+      assert(appliedPerf1 === true, 'Expected ?perf=1 to return applied=true');
+      assert(G.showPerfHud === true, 'Expected ?perf=1 to set G.showPerfHud=true');
+      assert(renderCount === 1, `Expected ?perf=1 to trigger initial boot render, got ${renderCount}`);
+      const perf1Spy = makeSpyCtx();
+      renderUI(perf1Spy.ctx, 1024, 576);
+      assert(
+        perf1Spy.texts.some((t) => t.txt.includes('FPS | 2D | FULL')),
+        'Expected renderUI to show perf pill after ?perf=1'
+      );
+
+      globalThis.window.location = { search: '?perf=0' };
+      const appliedPerf0 = applyBootQueryParams(api, null, countRender);
+      assert(appliedPerf0 === true, 'Expected ?perf=0 to return applied=true');
+      assert(G.showPerfHud === false, 'Expected ?perf=0 to set G.showPerfHud=false');
+      assert(renderCount === 2, `Expected ?perf=0 to trigger initial boot render, got ${renderCount}`);
+      const perf0Spy = makeSpyCtx();
+      renderUI(perf0Spy.ctx, 1024, 576);
+      assert(
+        !perf0Spy.texts.some((t) => t.txt.includes('FPS |')),
+        'Expected renderUI to hide perf pill after ?perf=0'
+      );
+
+      globalThis.window.location = { search: '?perf=true' };
+      const appliedPerfTrue = applyBootQueryParams(api, null, countRender);
+      assert(appliedPerfTrue === true, 'Expected ?perf=true to return applied=true');
+      assert(G.showPerfHud === true, 'Expected ?perf=true to set G.showPerfHud=true');
+
+      globalThis.window.location = { search: '?perf=false' };
+      const appliedPerfFalse = applyBootQueryParams(api, null, countRender);
+      assert(appliedPerfFalse === true, 'Expected ?perf=false to return applied=true');
+      assert(G.showPerfHud === false, 'Expected ?perf=false to set G.showPerfHud=false');
+
+      globalThis.window.location = { search: '?scene=mission1' };
+      const appliedNoPerf = applyBootQueryParams(api, null, countRender);
+      assert(appliedNoPerf === true, 'Expected ?scene=mission1 to return applied=true');
+      assert(G.showPerfHud === false, 'Expected omitting perf query param to leave G.showPerfHud unchanged');
+    } finally {
+      globalThis.window.location = prevPerfLoc;
+      G.showPerfHud = false;
+    }
   }
 
   // 23. V21-0 Deterministic Simulation Baseline Verification / Recording
