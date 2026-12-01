@@ -71,6 +71,7 @@ function buildUIState(renderInfo = null) {
     bossTitle: G.bossTitle,
     bannerText: G.bannerText,
     bannerTimer: G.bannerTimer,
+    bannerMaxTimer: G.bannerMaxTimer,
     toastText: G.toastText,
     toastTimer: G.toastTimer,
     muted: sfx.muted,

@@ -20,9 +20,22 @@ import {
   getUpgradeCost
 } from './progression.js';
 import { getActiveSynergies, getChoiceSynergies } from './sim/perks.js';
+import {
+  HUD_WIDTH,
+  HUD_HEIGHT,
+  HUD_RECTS,
+  HUD_INNER_LAYOUT,
+  COMBO_POP_SCALE_DELTA,
+  COMBO_POP_OFFSET_Y,
+  getPerfPillRect,
+  getToastRect,
+  getAttractPressKeyBannerRect,
+  getLetterboxRects,
+  getStageBannerTextColor
+} from './render/hud_layout.js';
 
-const W = 512;
-const H = 288;
+const W = HUD_WIDTH;
+const H = HUD_HEIGHT;
 
 function drawPixelStar(ctx, x, y) {
   pxRect(ctx, x + 3, y, 2, 8, '#ffd166');
@@ -291,20 +304,17 @@ function drawPerfPill(ctx, gs, bossBarActive, letterbox) {
   const backend = gs.renderBackend === 'WGL2' ? 'WGL2' : '2D';
   const preset = gs.fxPreset || 'FULL';
   const label = `${fps} FPS | ${backend} | ${preset}`;
-  const pillW = Math.max(88, Math.round(label.length * 4.4) + 12);
-  const pillH = 12;
-  const pillX = W - pillW - 6;
-  const pillY = bossBarActive ? 248 : H - pillH - 4;
+  const pill = getPerfPillRect({ label, bossBarActive });
   const accent = backend === 'WGL2' ? '#72efdd' : '#ffd166';
 
-  pxRect(ctx, pillX, pillY, pillW, pillH, 'rgba(12, 8, 24, 0.84)');
-  pxRect(ctx, pillX, pillY, pillW, 1, accent);
-  pxRect(ctx, pillX, pillY + pillH - 1, pillW, 1, '#343a40');
-  pxRect(ctx, pillX, pillY, 2, pillH, accent);
+  pxRect(ctx, pill.x, pill.y, pill.w, pill.h, 'rgba(12, 8, 24, 0.84)');
+  pxRect(ctx, pill.x, pill.y, pill.w, 1, accent);
+  pxRect(ctx, pill.x, pill.y + pill.h - 1, pill.w, 1, '#343a40');
+  pxRect(ctx, pill.x, pill.y, 2, pill.h, accent);
   ctx.fillStyle = '#e2e8f0';
   ctx.font = 'bold 7px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(label, pillX + pillW / 2 + 1, pillY + 8);
+  ctx.fillText(label, pill.x + pill.w / 2 + 1, pill.y + 8);
   ctx.textAlign = 'left';
 }
 
@@ -323,98 +333,118 @@ export function drawHUD(ctx, gs) {
     if (hudAlpha < 1) ctx.globalAlpha = hudAlpha;
     if (hudSlideY !== 0) ctx.translate(0, hudSlideY);
 
-    // 1. Top-Left: Reactive 26x26 Portrait + 1P HP + Shield + Heat / Vehicle Armor (x=4..168)
+    // 1. Top-Left: Reactive 26x26 Portrait + 1P HP + Shield + Heat / Vehicle Armor
+    const heroBox = HUD_RECTS.heroPanel;
+    const heroIn = HUD_INNER_LAYOUT.heroPanel;
     const mood = getHeroPortraitMood(hero, gs);
     const moodTheme = PORTRAIT_THEMES[mood] || PORTRAIT_THEMES.normal;
-    pxRect(ctx, 4, 6, 164, 42, 'rgba(16, 12, 28, 0.88)');
-    pxRect(ctx, 4, 6, 164, 2, moodTheme.border);
+    pxRect(ctx, heroBox.x, heroBox.y, heroBox.w, heroBox.h, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, heroBox.x, heroBox.y, heroBox.w, heroIn.borderH, moodTheme.border);
 
-    drawHeroPortrait(ctx, 8, 14, hero, gs, mood);
+    drawHeroPortrait(ctx, heroIn.portraitX, heroIn.portraitY, hero, gs, mood);
 
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 8px "Noto Sans SC", monospace';
     const creditTag = gs.revives > 0 ? ` +${gs.revives}UP` : '';
-    ctx.fillText(`1P ${hDef.name.split('·')[0].trim()}${creditTag}`, 38, 17);
+    ctx.fillText(`1P ${hDef.name.split('·')[0].trim()}${creditTag}`, heroIn.nameX, heroIn.nameY);
 
-    pxRect(ctx, 38, 20, 84, 7, '#140f1d');
+    pxRect(ctx, heroIn.hpBarX, heroIn.hpBarY, heroIn.hpBarW, heroIn.hpBarH, '#140f1d');
     const hpRatio = Math.max(0, Math.min(1, hero.hp / Math.max(1, hero.maxHp)));
     const hpCol = hpRatio > 0.5 ? '#52b788' : hpRatio > 0.25 ? '#ffbe0b' : '#ef233c';
-    pxRect(ctx, 39, 21, Math.round(82 * hpRatio), 5, hpCol);
+    pxRect(ctx, heroIn.hpBarX + 1, heroIn.hpBarY + 1, Math.round((heroIn.hpBarW - 2) * hpRatio), heroIn.hpBarH - 2, hpCol);
     if (hero.shield > 0) {
       const shRatio = Math.min(1, hero.shield / 35);
-      pxRect(ctx, 39, 21, Math.round(82 * shRatio), 2, '#72efdd');
+      pxRect(ctx, heroIn.hpBarX + 1, heroIn.hpBarY + 1, Math.round((heroIn.hpBarW - 2) * shRatio), 2, '#72efdd');
     }
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 7px monospace';
-    ctx.fillText(`${Math.ceil(hero.hp)}/${hero.maxHp}`, 125, 26);
+    ctx.fillText(`${Math.ceil(hero.hp)}/${hero.maxHp}`, heroIn.hpTextX, heroIn.hpTextY);
 
     if (hero.vehicle) {
       const vRatio = Math.max(0, hero.vehicle.hp / Math.max(1, hero.vehicle.maxHp));
       ctx.fillStyle = '#72efdd';
-      ctx.fillText(hero.vehicle.type === 'wok_mech' ? '铁锅机甲' : '花三轮甲', 38, 37);
-      pxRect(ctx, 74, 31, 88, 6, '#140f1d');
-      pxRect(ctx, 75, 32, Math.round(86 * vRatio), 4, '#00f5d4');
+      ctx.fillText(hero.vehicle.type === 'wok_mech' ? '铁锅机甲' : '花三轮甲', heroIn.subLabelX, heroIn.subLabelY);
+      pxRect(ctx, heroIn.subBarX, heroIn.subBarY, heroIn.subBarW, heroIn.subBarH, '#140f1d');
+      pxRect(ctx, heroIn.subBarX + 1, heroIn.subBarY + 1, Math.round((heroIn.subBarW - 2) * vRatio), heroIn.subBarH - 2, '#00f5d4');
     } else {
       ctx.fillStyle = hero.overheatTimer > 0 ? '#ffbe0b' : '#f4a261';
-      ctx.fillText(hero.overheatTimer > 0 ? '上火狂暴' : '上火值', 38, 37);
-      pxRect(ctx, 74, 31, 88, 6, '#140f1d');
+      ctx.fillText(hero.overheatTimer > 0 ? '上火狂暴' : '上火值', heroIn.subLabelX, heroIn.subLabelY);
+      pxRect(ctx, heroIn.subBarX, heroIn.subBarY, heroIn.subBarW, heroIn.subBarH, '#140f1d');
       const heatCol =
         hero.overheatTimer > 0 && Math.floor(time * 16) % 2 === 0 ? '#ffffff' : '#fb5607';
-      pxRect(ctx, 75, 32, Math.round(86 * Math.min(1, hero.heat / 100)), 4, heatCol);
+      pxRect(
+        ctx,
+        heroIn.subBarX + 1,
+        heroIn.subBarY + 1,
+        Math.round((heroIn.subBarW - 2) * Math.min(1, hero.heat / 100)),
+        heroIn.subBarH - 2,
+        heatCol
+      );
     }
 
     if (gs.coopHero && gs.coopHero.hp > 0) {
-      pxRect(ctx, 4, 50, 118, 13, 'rgba(16, 12, 28, 0.85)');
+      const coopBox = HUD_RECTS.coopPanel;
+      const coopIn = HUD_INNER_LAYOUT.coopPanel;
+      pxRect(ctx, coopBox.x, coopBox.y, coopBox.w, coopBox.h, 'rgba(16, 12, 28, 0.85)');
       ctx.fillStyle = '#72efdd';
       ctx.font = 'bold 7px monospace';
-      ctx.fillText('2P', 8, 59);
-      pxRect(ctx, 22, 53, 66, 6, '#140f1d');
-      pxRect(ctx, 23, 54, Math.round(64 * (gs.coopHero.hp / Math.max(1, gs.coopHero.maxHp))), 4, '#4cc9f0');
+      ctx.fillText('2P', coopIn.labelX, coopIn.labelY);
+      pxRect(ctx, coopIn.barX, coopIn.barY, coopIn.barW, coopIn.barH, '#140f1d');
+      pxRect(
+        ctx,
+        coopIn.barX + 1,
+        coopIn.barY + 1,
+        Math.round((coopIn.barW - 2) * (gs.coopHero.hp / Math.max(1, gs.coopHero.maxHp))),
+        coopIn.barH - 2,
+        '#4cc9f0'
+      );
       ctx.fillStyle = '#fff';
-      ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, 92, 59);
+      ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, coopIn.hpTextX, coopIn.hpTextY);
     }
 
-    // 2. Top-Center: 6-Slot SNK Durian Arsenal Box (x=172..374)
+    // 2. Top-Center: 6-Slot SNK Durian Arsenal Box
+    const weaponBox = HUD_RECTS.weaponPanel;
+    const weaponIn = HUD_INNER_LAYOUT.weaponPanel;
     const curV = DURIAN_VARIETIES[hero.durianType] || DURIAN_VARIETIES.kampung;
-    pxRect(ctx, 172, 6, 202, 42, 'rgba(16, 12, 28, 0.88)');
-    pxRect(ctx, 172, 6, 202, 2, '#a3e635');
+    pxRect(ctx, weaponBox.x, weaponBox.y, weaponBox.w, weaponBox.h, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, weaponBox.x, weaponBox.y, weaponBox.w, weaponIn.borderH, '#a3e635');
 
     ctx.fillStyle = curV.spikeColor;
     ctx.font = 'bold 8px "Noto Sans SC", monospace';
     const curAmmo = hero.ammo?.[hero.durianType] ?? 0;
     const ammoStr = curV.infinite ? 'INF' : curAmmo;
-    ctx.fillText(`[${curV.slot}:${curV.badge}] ${curV.name} x${ammoStr}`, 178, 17);
+    ctx.fillText(`[${curV.slot}:${curV.badge}] ${curV.name} x${ammoStr}`, weaponIn.titleX, weaponIn.titleY);
 
     const pulseReady = Math.floor(time * 6) % 2 === 0;
     const subReady = (hero.bioBombs || 0) > 0;
     if (subReady) {
-      pxRect(ctx, 178, 22, 3, 6, pulseReady ? '#a3e635' : '#52b788');
+      pxRect(ctx, weaponIn.bioPipX, weaponIn.bioPipY, 3, 6, pulseReady ? '#a3e635' : '#52b788');
     }
     ctx.fillStyle = subReady ? (pulseReady ? '#bef264' : '#a3e635') : '#6c757d';
     ctx.font = 'bold 7px "Noto Sans SC", monospace';
-    ctx.fillText(`${hDef.subName}[U]:${hero.bioBombs || 0}`, 183, 28);
+    ctx.fillText(`${hDef.subName}[U]:${hero.bioBombs || 0}`, weaponIn.bioTextX, weaponIn.bioTextY);
 
     const pulpReady = (hero.pulpRations || 0) > 0;
     const lowHpHealHint = pulpReady && hero.hp < hero.maxHp * 0.55;
     if (pulpReady) {
-      pxRect(ctx, 280, 22, 3, 6, lowHpHealHint && pulseReady ? '#ffd166' : '#ff758f');
+      pxRect(ctx, weaponIn.pulpPipX, weaponIn.pulpPipY, 3, 6, lowHpHealHint && pulseReady ? '#ffd166' : '#ff758f');
     }
     ctx.fillStyle = pulpReady
       ? lowHpHealHint && pulseReady
         ? '#ffd166'
         : '#ff758f'
       : '#6c757d';
-    ctx.fillText(`果肉[L]:${hero.pulpRations || 0}`, 285, 28);
+    ctx.fillText(`果肉[L]:${hero.pulpRations || 0}`, weaponIn.pulpTextX, weaponIn.pulpTextY);
 
     DURIAN_ORDER.forEach((id, idx) => {
       const vDef = DURIAN_VARIETIES[id];
       const active = hero.durianType === id;
       const ammoCount = vDef.infinite ? 1 : hero.ammo?.[id] || 0;
       const hasAmmo = ammoCount > 0;
-      const sx = 178 + idx * 32;
-      const sy = 33;
-      const sw = 29;
-      const sh = 12;
+      const sx = weaponIn.slotStartX + idx * weaponIn.slotStepX;
+      const sy = weaponIn.slotY;
+      const sw = weaponIn.slotW;
+      const sh = weaponIn.slotH;
 
       if (active) {
         pxRect(ctx, sx - 1, sy - 1, sw + 2, sh + 2, '#ffd166');
@@ -427,7 +457,6 @@ export function drawHUD(ctx, gs) {
       ctx.font = 'bold 7px monospace';
       ctx.fillText(`${idx + 1}:${vDef.badge}`, sx + 4, sy + 7);
 
-      // Mini ammo-fill micro-bar
       pxRect(ctx, sx + 2, sy + 9, sw - 4, 2, '#100c1c');
       if (hasAmmo) {
         const capRef = vDef.infinite ? 1 : id === 'musang' || id === 'bio' || id === 'redprawn' ? 15 : 10;
@@ -437,18 +466,20 @@ export function drawHUD(ctx, gs) {
       }
     });
 
-    // 3. Top-Right: Score, RM Ringgit Coins, Pixel Star & Stage Tag (x=378..508)
-    pxRect(ctx, 378, 6, 130, 42, 'rgba(16, 12, 28, 0.88)');
-    pxRect(ctx, 378, 6, 130, 2, '#ffd166');
+    // 3. Top-Right: Score, RM Ringgit Coins, Pixel Star & Stage Tag
+    const scoreBox = HUD_RECTS.scorePanel;
+    const scoreIn = HUD_INNER_LAYOUT.scorePanel;
+    pxRect(ctx, scoreBox.x, scoreBox.y, scoreBox.w, scoreBox.h, 'rgba(16, 12, 28, 0.88)');
+    pxRect(ctx, scoreBox.x, scoreBox.y, scoreBox.w, scoreIn.borderH, '#ffd166');
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 8px monospace';
-    ctx.fillText(`SCORE ${String(gs.score).padStart(7, '0')}`, 384, 17);
+    ctx.fillText(`SCORE ${String(gs.score).padStart(7, '0')}`, scoreIn.scoreX, scoreIn.scoreY);
 
     ctx.fillStyle = '#a3e635';
-    ctx.fillText(`RM ${gs.coins}`, 384, 29);
-    drawPixelStar(ctx, 444, 21);
+    ctx.fillText(`RM ${gs.coins}`, scoreIn.coinsX, scoreIn.coinsY);
+    drawPixelStar(ctx, scoreIn.starX, scoreIn.starY);
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`${gs.save?.stars ?? 0}`, 455, 29);
+    ctx.fillText(`${gs.save?.stars ?? 0}`, scoreIn.starsTextX, scoreIn.starsTextY);
 
     ctx.fillStyle = '#caf0f8';
     const stageLabel =
@@ -457,7 +488,7 @@ export function drawHUD(ctx, gs) {
         : gs.mode === 'boss_rush'
         ? `BOSS RUSH ${gs.stageIndex + 1}/5`
         : `STAGE ${gs.stageIndex + 1}/5`;
-    ctx.fillText(`${stageLabel}${gs.muted ? ' [MUTE]' : ''}`, 384, 41);
+    ctx.fillText(`${stageLabel}${gs.muted ? ' [MUTE]' : ''}`, scoreIn.stageX, scoreIn.stageY);
 
     ctx.restore();
   }
@@ -466,55 +497,50 @@ export function drawHUD(ctx, gs) {
   if (gs.combo >= 2 && gs.comboTimer > 0) {
     const rk = getComboRank(gs.combo);
     const pop = Math.max(0, Math.min(1, Number(gs.comboPop) || 0));
-    const popScale = 1 + pop * 0.14;
-    const boxX = 384;
-    const boxY = 54;
-    const boxW = 124;
-    const boxH = 29;
-    const cx = boxX + boxW * 0.5;
-    const cy = boxY + boxH * 0.5;
+    const popScale = 1 + pop * COMBO_POP_SCALE_DELTA;
+    const box = HUD_RECTS.comboBox;
+    const comboIn = HUD_INNER_LAYOUT.comboBox;
+    const cx = box.x + box.w * 0.5;
+    const cy = box.y + box.h * 0.5;
 
     ctx.save();
-    ctx.translate(cx, cy - Math.round(pop * 2));
+    ctx.translate(cx, cy - Math.round(pop * COMBO_POP_OFFSET_Y));
     ctx.scale(popScale, popScale);
     ctx.translate(-cx, -cy);
 
-    pxRect(ctx, boxX, boxY, boxW, boxH, 'rgba(20, 12, 34, 0.92)');
-    pxRect(ctx, boxX, boxY, boxW, 1, rk.col);
-    pxRect(ctx, boxX, boxY + boxH - 1, boxW, 1, rk.col);
-    pxRect(ctx, boxX, boxY, 3, boxH, rk.col);
-    pxRect(ctx, boxX + boxW - 1, boxY, 1, boxH, rk.col);
+    pxRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20, 12, 34, 0.92)');
+    pxRect(ctx, box.x, box.y, box.w, 1, rk.col);
+    pxRect(ctx, box.x, box.y + box.h - 1, box.w, 1, rk.col);
+    pxRect(ctx, box.x, box.y, 3, box.h, rk.col);
+    pxRect(ctx, box.x + box.w - 1, box.y, 1, box.h, rk.col);
 
-    // Grade pill badge on right
     const badgeW = rk.grade.length >= 3 ? 28 : rk.grade.length === 2 ? 22 : 16;
-    const badgeX = boxX + boxW - badgeW - 4;
-    pxRect(ctx, badgeX, boxY + 4, badgeW, 14, rk.col);
+    const badgeX = box.x + box.w - badgeW - comboIn.badgeOffsetRight;
+    pxRect(ctx, badgeX, comboIn.badgeY, badgeW, comboIn.badgeH, rk.col);
     ctx.fillStyle = '#140f1d';
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(rk.grade, badgeX + badgeW / 2, boxY + 14);
+    ctx.fillText(rk.grade, badgeX + badgeW / 2, comboIn.badgeTextY);
     ctx.textAlign = 'left';
 
     ctx.fillStyle = pop > 0.35 ? '#ffffff' : rk.col;
     ctx.font = 'bold 11px monospace';
-    ctx.fillText(`${gs.combo} HIT`, boxX + 7, boxY + 14);
+    ctx.fillText(`${gs.combo} HIT`, comboIn.hitsX, comboIn.hitsY);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 7px monospace';
-    ctx.fillText(rk.word, boxX + 7, boxY + 22);
+    ctx.fillText(rk.word, comboIn.wordX, comboIn.wordY);
 
-    // Segmented glowing timer bar
-    const segCount = 8;
+    const segCount = comboIn.segCount;
     const ratio = Math.max(0, Math.min(1, gs.comboTimer / 3.8));
     const litSegs = Math.ceil(ratio * segCount);
     const lowTimer = gs.comboTimer < 1.0 && Math.floor(time * 16) % 2 === 0;
     for (let s = 0; s < segCount; s++) {
-      const segX = boxX + 6 + s * 14;
-      const segY = boxY + 24;
-      pxRect(ctx, segX, segY, 12, 3, '#100c1c');
+      const segX = comboIn.segStartX + s * comboIn.segStepX;
+      pxRect(ctx, segX, comboIn.segY, comboIn.segW, comboIn.segH, '#100c1c');
       if (s < litSegs) {
         const isHead = s === litSegs - 1;
         const segCol = lowTimer ? '#ef233c' : isHead ? '#ffffff' : rk.col;
-        pxRect(ctx, segX, segY, 12, 3, segCol);
+        pxRect(ctx, segX, comboIn.segY, comboIn.segW, comboIn.segH, segCol);
       }
     }
 
@@ -529,35 +555,52 @@ export function drawHUD(ctx, gs) {
       !(gs.bossIntro && gs.bossIntro.timer > 0)
   );
   if (bossBarActive) {
-    pxRect(ctx, 76, 265, 360, 16, 'rgba(16, 0, 43, 0.92)');
+    const bossIn = HUD_INNER_LAYOUT.bossHpBar;
+    pxRect(ctx, bossIn.barX, bossIn.barY, bossIn.barW, bossIn.barH, 'rgba(16, 0, 43, 0.92)');
     const bRatio = Math.max(0, gs.bossRef.hp / Math.max(1, gs.bossRef.maxHp));
     const barCol = bRatio < 0.35 ? '#ffbe0b' : '#f72585';
-    pxRect(ctx, 78, 267, Math.round(356 * bRatio), 12, barCol);
+    pxRect(
+      ctx,
+      bossIn.barX + bossIn.fillPadX,
+      bossIn.barY + bossIn.fillPadY,
+      Math.round((bossIn.barW - bossIn.fillPadX * 2) * bRatio),
+      bossIn.barH - bossIn.fillPadY * 2,
+      barCol
+    );
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 8px "Noto Sans SC", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gs.bossTitle || 'GIANT ALIEN OVERLORD', W / 2, 276);
+    ctx.fillText(gs.bossTitle || 'GIANT ALIEN OVERLORD', bossIn.titleX, bossIn.titleY);
     ctx.textAlign = 'left';
 
     if (Array.isArray(gs.bossRef.parts) && gs.bossRef.parts.length > 0) {
       gs.bossRef.parts.forEach((pt, idx) => {
-        const pipX = 82 + idx * 11;
-        pxRect(ctx, pipX, 258, 8, 5, '#140f1d');
-        pxRect(ctx, pipX + 1, 259, 6, 3, pt.broken ? '#495057' : '#00f5d4');
+        const pipX = bossIn.pipStartX + idx * bossIn.pipStepX;
+        pxRect(ctx, pipX, bossIn.pipY, bossIn.pipW, bossIn.pipH, '#140f1d');
+        pxRect(
+          ctx,
+          pipX + 1,
+          bossIn.pipY + 1,
+          bossIn.pipW - 2,
+          bossIn.pipH - 2,
+          pt.broken ? '#495057' : '#00f5d4'
+        );
       });
     }
   }
 
   // 6. Stage / Wave Warning Banner
   if (gs.bannerTimer > 0 && gs.state === 'playing' && !(gs.bossIntro && gs.bossIntro.timer > 0)) {
-    const flash = Math.floor(time * 10) % 2 === 0 ? '#ffd166' : '#ffffff';
-    pxRect(ctx, 66, 64, 380, 24, 'rgba(0, 0, 0, 0.82)');
-    pxRect(ctx, 66, 64, 380, 2, '#e63946');
-    pxRect(ctx, 66, 86, 380, 2, '#e63946');
-    ctx.fillStyle = flash;
+    const ban = HUD_RECTS.stageBanner;
+    const banIn = HUD_INNER_LAYOUT.stageBanner;
+    const textCol = getStageBannerTextColor(gs.bannerTimer, gs.bannerMaxTimer);
+    pxRect(ctx, ban.x, ban.y, ban.w, ban.h, 'rgba(0, 0, 0, 0.82)');
+    pxRect(ctx, ban.x, ban.y, ban.w, banIn.borderH, '#e63946');
+    pxRect(ctx, ban.x, ban.y + ban.h - banIn.borderH, ban.w, banIn.borderH, '#e63946');
+    ctx.fillStyle = textCol;
     ctx.font = 'bold 11px "Noto Sans SC", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gs.bannerText, W / 2, 80);
+    ctx.fillText(gs.bannerText, banIn.textX, banIn.textY);
     ctx.textAlign = 'left';
   }
 
@@ -583,22 +626,19 @@ export function drawAttractOverlay(ctx, gs) {
   const pillFlash = Math.floor(time * 4) % 2 === 0;
   const startFlash = Math.floor(time * 3.5) % 2 === 0;
 
-  const pillW = 192;
-  const pillH = 12;
-  const pillX = Math.round((W - pillW) / 2);
-  const pillY = 50;
+  const demo = HUD_RECTS.attractDemoBanner;
   const pillAccent = pillFlash ? '#ffd166' : '#72efdd';
 
-  pxRect(ctx, pillX, pillY, pillW, pillH, 'rgba(12, 8, 24, 0.90)');
-  pxRect(ctx, pillX, pillY, pillW, 1, pillAccent);
-  pxRect(ctx, pillX, pillY + pillH - 1, pillW, 1, pillAccent);
-  pxRect(ctx, pillX + 6, pillY + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
-  pxRect(ctx, pillX + pillW - 10, pillY + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
+  pxRect(ctx, demo.x, demo.y, demo.w, demo.h, 'rgba(12, 8, 24, 0.90)');
+  pxRect(ctx, demo.x, demo.y, demo.w, 1, pillAccent);
+  pxRect(ctx, demo.x, demo.y + demo.h - 1, demo.w, 1, pillAccent);
+  pxRect(ctx, demo.x + 6, demo.y + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
+  pxRect(ctx, demo.x + demo.w - 10, demo.y + 4, 4, 4, pillFlash ? '#ff0054' : '#ffbe0b');
 
   ctx.textAlign = 'center';
   ctx.fillStyle = pillAccent;
   ctx.font = 'bold 8px monospace';
-  ctx.fillText('DEMO PLAY — AI SHOWCASE', W / 2, pillY + 9);
+  ctx.fillText('DEMO PLAY — AI SHOWCASE', demo.x + demo.w / 2, demo.y + 9);
 
   const bossBarActive =
     gs.bossRef &&
@@ -608,28 +648,26 @@ export function drawAttractOverlay(ctx, gs) {
   const letterboxActive = (Number(gs.letterbox) || 0) > 0.1;
   const compactBottom = bossBarActive || letterboxActive;
 
-  const banW = 252;
-  const banH = compactBottom ? 18 : 24;
-  const banX = Math.round((W - banW) / 2);
-  const banY = compactBottom ? 238 : 254;
+  const pressKey = getAttractPressKeyBannerRect(compactBottom);
   const borderCol = startFlash ? '#ffd166' : '#a3e635';
 
-  pxRect(ctx, banX, banY, banW, banH, 'rgba(12, 8, 24, 0.88)');
-  pxRect(ctx, banX, banY, banW, 2, borderCol);
-  pxRect(ctx, banX, banY + banH - 2, banW, 2, '#a3e635');
-  pxRect(ctx, banX, banY, 3, banH, '#ff0054');
-  pxRect(ctx, banX + banW - 3, banY, 3, banH, '#ff0054');
+  pxRect(ctx, pressKey.x, pressKey.y, pressKey.w, pressKey.h, 'rgba(12, 8, 24, 0.88)');
+  pxRect(ctx, pressKey.x, pressKey.y, pressKey.w, 2, borderCol);
+  pxRect(ctx, pressKey.x, pressKey.y + pressKey.h - 2, pressKey.w, 2, '#a3e635');
+  pxRect(ctx, pressKey.x, pressKey.y, 3, pressKey.h, '#ff0054');
+  pxRect(ctx, pressKey.x + pressKey.w - 3, pressKey.y, 3, pressKey.h, '#ff0054');
 
+  const pressCenterX = pressKey.x + pressKey.w / 2;
   ctx.fillStyle = '#140f1d';
   ctx.font = 'bold 11px monospace';
-  ctx.fillText('PRESS ANY KEY TO START', W / 2 + 1, banY + 13);
+  ctx.fillText('PRESS ANY KEY TO START', pressCenterX + 1, pressKey.y + 13);
   ctx.fillStyle = startFlash ? '#ffd166' : '#ffffff';
-  ctx.fillText('PRESS ANY KEY TO START', W / 2, banY + 12);
+  ctx.fillText('PRESS ANY KEY TO START', pressCenterX, pressKey.y + 12);
 
   if (!compactBottom) {
     ctx.fillStyle = '#72efdd';
     ctx.font = 'bold 7px monospace';
-    ctx.fillText('CLICK OR PRESS ANY KEY FOR TITLE MENU', W / 2, banY + 20);
+    ctx.fillText('CLICK OR PRESS ANY KEY FOR TITLE MENU', pressCenterX, pressKey.y + 20);
   }
   ctx.textAlign = 'left';
 }
@@ -637,14 +675,14 @@ export function drawAttractOverlay(ctx, gs) {
 function drawLetterboxBars(ctx, gs) {
   const lb = Number(gs.letterbox) || 0;
   if (lb <= 0.01) return;
-  const barH = Math.round(24 * Math.max(0, Math.min(1, lb)));
+  const { barH, top, bottom } = getLetterboxRects(lb);
   if (barH <= 0) return;
 
   const accent = gs.bossIntro?.accentColor || '#ffbe0b';
-  pxRect(ctx, 0, 0, W, barH, '#080610');
-  pxRect(ctx, 0, barH - 1, W, 1, accent);
-  pxRect(ctx, 0, H - barH, W, barH, '#080610');
-  pxRect(ctx, 0, H - barH, W, 1, accent);
+  pxRect(ctx, top.x, top.y, top.w, top.h, '#080610');
+  pxRect(ctx, top.x, top.y + top.h - 1, top.w, 1, accent);
+  pxRect(ctx, bottom.x, bottom.y, bottom.w, bottom.h, '#080610');
+  pxRect(ctx, bottom.x, bottom.y, bottom.w, 1, accent);
 }
 
 function drawBossIntroBanner(ctx, gs) {
@@ -660,9 +698,12 @@ function drawBossIntroBanner(ctx, gs) {
   const slideShift = (1 - enterEase) * -W + (1 - exitEase) * W;
 
   const accent = intro.accentColor || '#f72585';
-  const yTop = 90;
-  const yBot = 196;
-  const skew = 26;
+  const introBox = HUD_RECTS.bossIntroBanner;
+  const introIn = HUD_INNER_LAYOUT.bossIntroBanner;
+  const yTop = introIn.yTop;
+  const yBot = introIn.yBot;
+  const skew = introIn.skew;
+  const ox = introIn.overscanX;
 
   ctx.save();
   ctx.translate(Math.round(slideShift), 0);
@@ -670,10 +711,10 @@ function drawBossIntroBanner(ctx, gs) {
   // Bold diagonal comic-slash backdrop
   ctx.fillStyle = 'rgba(12, 8, 24, 0.94)';
   ctx.beginPath();
-  ctx.moveTo(-24, yTop);
-  ctx.lineTo(W + 24, yTop - 10);
-  ctx.lineTo(W + 24 - skew, yBot - 8);
-  ctx.lineTo(-24 - skew, yBot);
+  ctx.moveTo(-ox, yTop);
+  ctx.lineTo(W + ox, yTop - 10);
+  ctx.lineTo(W + ox - skew, yBot - 8);
+  ctx.lineTo(-ox - skew, yBot);
   if (typeof ctx.closePath === 'function') ctx.closePath();
   ctx.fill();
 
@@ -689,26 +730,26 @@ function drawBossIntroBanner(ctx, gs) {
   ctx.strokeStyle = accent;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-24, yTop);
-  ctx.lineTo(W + 24, yTop - 10);
+  ctx.moveTo(-ox, yTop);
+  ctx.lineTo(W + ox, yTop - 10);
   ctx.stroke();
 
   ctx.strokeStyle = '#ffd166';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(-24, yBot);
-  ctx.lineTo(W + 24, yBot - 10);
+  ctx.moveTo(-ox, yBot);
+  ctx.lineTo(W + ox, yBot - 10);
   ctx.stroke();
 
   // Animated Boss Portrait frame on right side of comic slash
-  const frameX = 352;
-  const frameY = 96;
+  const frameX = introIn.frameX;
+  const frameY = introIn.frameY;
   ctx.fillStyle = 'rgba(24, 16, 46, 0.96)';
   ctx.beginPath();
   ctx.moveTo(frameX + 18, frameY);
-  ctx.lineTo(frameX + 138, frameY);
-  ctx.lineTo(frameX + 122, frameY + 94);
-  ctx.lineTo(frameX + 2, frameY + 94);
+  ctx.lineTo(frameX + introIn.frameW, frameY);
+  ctx.lineTo(frameX + introIn.frameW - 16, frameY + introIn.frameH);
+  ctx.lineTo(frameX + 2, frameY + introIn.frameH);
   if (typeof ctx.closePath === 'function') ctx.closePath();
   ctx.fill();
 
@@ -717,12 +758,13 @@ function drawBossIntroBanner(ctx, gs) {
   ctx.stroke();
 
   const portraitScale = intro.bossType === 'boss_emperor' ? 0.72 : 0.76;
-  const portraitY = intro.bossType === 'boss_leviathan' ? 174 : 168;
+  const portraitY =
+    intro.bossType === 'boss_leviathan' ? introIn.portraitYLeviathan : introIn.portraitYDefault;
   ctx.save();
   if (typeof ctx.clip === 'function') {
     ctx.clip();
   }
-  ctx.translate(422, portraitY);
+  ctx.translate(introIn.portraitX, portraitY);
   ctx.scale(portraitScale, portraitScale);
   drawEnemy(
     ctx,
@@ -747,33 +789,33 @@ function drawBossIntroBanner(ctx, gs) {
 
   // Comic warning strip & bold codename typography
   const warnFlash = Math.floor(gs.time * 18) % 2 === 0;
-  pxRect(ctx, 26, yTop + 10, 294, 15, warnFlash ? '#e63946' : '#ffd166');
+  pxRect(ctx, introIn.warnX, yTop + introIn.warnOffsetY, introIn.warnW, introIn.warnH, warnFlash ? '#e63946' : '#ffd166');
   ctx.fillStyle = warnFlash ? '#ffffff' : '#140f1d';
   ctx.font = 'bold 9px monospace';
-  ctx.fillText('/// WARNING!! GIANT BOSS APPROACHING ///', 34, yTop + 21);
+  ctx.fillText('/// WARNING!! GIANT BOSS APPROACHING ///', introIn.warnTextX, yTop + introIn.warnTextOffsetY);
 
   ctx.font = 'bold 16px "Noto Sans SC", monospace';
   ctx.fillStyle = '#140f1d';
-  ctx.fillText(intro.name || 'ALIEN OVERLORD', 28, yTop + 48);
+  ctx.fillText(intro.name || 'ALIEN OVERLORD', introIn.titleX + 2, yTop + introIn.titleOffsetY + 2);
   ctx.fillStyle = '#ffd166';
-  ctx.fillText(intro.name || 'ALIEN OVERLORD', 26, yTop + 46);
+  ctx.fillText(intro.name || 'ALIEN OVERLORD', introIn.titleX, yTop + introIn.titleOffsetY);
 
-  pxRect(ctx, 26, yTop + 56, 306, 18, 'rgba(0, 0, 0, 0.55)');
-  pxRect(ctx, 26, yTop + 56, 4, 18, accent);
+  pxRect(ctx, introIn.subX, yTop + introIn.subOffsetY, introIn.subW, introIn.subH, 'rgba(0, 0, 0, 0.55)');
+  pxRect(ctx, introIn.subX, yTop + introIn.subOffsetY, 4, introIn.subH, accent);
   ctx.fillStyle = '#caf0f8';
   ctx.font = 'bold 9px "Noto Sans SC", monospace';
-  ctx.fillText(intro.subtitle || 'PENANG SECTOR THREAT', 36, yTop + 68);
+  ctx.fillText(intro.subtitle || 'PENANG SECTOR THREAT', introIn.subTextX, yTop + introIn.subTextOffsetY);
 
   const partCount = Array.isArray(gs.bossRef?.parts) ? gs.bossRef.parts.length : 0;
   if (partCount > 0) {
     ctx.fillStyle = accent;
     ctx.font = 'bold 8px monospace';
-    ctx.fillText(`BREAKABLE SUB-PARTS: ${partCount}  |  TARGET WEAKPOINTS!`, 28, yTop + 88);
+    ctx.fillText(`BREAKABLE SUB-PARTS: ${partCount}  |  TARGET WEAKPOINTS!`, introIn.partsX, yTop + introIn.partsOffsetY);
   }
 
   if (elapsed < 0.14) {
     ctx.fillStyle = `rgba(255, 255, 255, ${(1 - elapsed / 0.14) * 0.48})`;
-    ctx.fillRect(0, yTop - 12, W, yBot - yTop + 20);
+    ctx.fillRect(introBox.x, introBox.y, introBox.w, introBox.h);
   }
 
   ctx.restore();
@@ -781,23 +823,24 @@ function drawBossIntroBanner(ctx, gs) {
 
 function drawToast(ctx, gs) {
   if (!(gs.toastTimer > 0 && gs.toastText)) return;
+  const toastBox = getToastRect(gs.toastText);
   if (gs.toastText.startsWith('FX:') || gs.toastText.startsWith('PERF HUD:')) {
-    pxRect(ctx, W / 2 - 64, 240, 128, 18, 'rgba(16, 12, 28, 0.94)');
-    pxRect(ctx, W / 2 - 64, 240, 128, 2, '#72efdd');
+    pxRect(ctx, toastBox.x, toastBox.y, toastBox.w, toastBox.h, 'rgba(16, 12, 28, 0.94)');
+    pxRect(ctx, toastBox.x, toastBox.y, toastBox.w, 2, '#72efdd');
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gs.toastText, W / 2, 252);
+    ctx.fillText(gs.toastText, toastBox.x + toastBox.w / 2, toastBox.y + 12);
     ctx.textAlign = 'left';
     return;
   }
-  pxRect(ctx, 130, 238, 252, 22, 'rgba(22, 42, 28, 0.95)');
-  pxRect(ctx, 130, 238, 252, 2, '#ffd166');
-  drawPixelTrophy(ctx, 140, 244, true);
+  pxRect(ctx, toastBox.x, toastBox.y, toastBox.w, toastBox.h, 'rgba(22, 42, 28, 0.95)');
+  pxRect(ctx, toastBox.x, toastBox.y, toastBox.w, 2, '#ffd166');
+  drawPixelTrophy(ctx, toastBox.x + 10, toastBox.y + 6, true);
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 8px "Noto Sans SC", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`勋章解锁: ${gs.toastText} (+1 星章)`, W / 2 + 6, 252);
+  ctx.fillText(`勋章解锁: ${gs.toastText} (+1 星章)`, toastBox.x + toastBox.w / 2 + 6, toastBox.y + 14);
   ctx.textAlign = 'left';
 }
 

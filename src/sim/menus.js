@@ -115,6 +115,7 @@ export function loadCampaignMission(idx) {
 
   G.bannerText = `${built.meta.code}: ${built.meta.name}`;
   G.bannerTimer = 3.2;
+  G.bannerMaxTimer = 3.2;
   G.state = 'playing';
   G.m1Cues =
     G.mode === 'campaign' && idx === 0
@@ -161,6 +162,7 @@ export function loadEndlessWave(waveNum) {
 
   G.bannerText = `汕头街无尽狂潮 · WAVE ${waveNum}!!`;
   G.bannerTimer = 2.6;
+  G.bannerMaxTimer = 2.6;
   G.state = 'playing';
   sfx.bgm.play(arena.bgm);
   if (waveNum >= 10) triggerAchievement('endless_10');
@@ -189,6 +191,7 @@ export function loadBossRushStage(idx) {
   spawnEnemy(arena.bossDef);
   G.bannerText = `BOSS RUSH ${idx + 1}/5: ${arena.meta.bossTitle}`;
   G.bannerTimer = 3.0;
+  G.bannerMaxTimer = 3.0;
   G.state = 'playing';
   sfx.bgm.play('boss');
 }

@@ -98,6 +98,7 @@ export function updateCampaignWaves() {
       if (w.banner) {
         G.bannerText = w.banner;
         G.bannerTimer = 3.0;
+        G.bannerMaxTimer = 3.0;
       }
       for (const ed of w.enemies) spawnEnemy(ed);
     }

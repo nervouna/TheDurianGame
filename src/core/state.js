@@ -89,6 +89,7 @@ export const G = {
 
   bannerText: '',
   bannerTimer: 0,
+  bannerMaxTimer: 0,
   toastText: '',
   toastTimer: 0,
   bossTitle: '',
@@ -152,6 +153,7 @@ export function resetRunClock() {
   G.comboPop = 0;
   G.rescueTimer = 0;
   G.bannerTimer = 0;
+  G.bannerMaxTimer = 0;
   G.toastTimer = 0;
 }
 
