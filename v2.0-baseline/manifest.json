@@ -1,0 +1,39 @@
+{
+  "url": "http://127.0.0.1:54302/index.html",
+  "seed": 1337,
+  "attractSeed": 6102,
+  "bootInfo": {
+    "renderInfo": {
+      "backend": "webgl2",
+      "preset": "FULL",
+      "width": 1024,
+      "height": 576,
+      "webglAvailable": true,
+      "lastLightCount": 0,
+      "lastShockwaveCount": 0,
+      "lastChromaPulse": 0,
+      "waterRegion": {
+        "seaStartUV": 0,
+        "seaEndUV": 0,
+        "waterTopUV": 0.8402777777777778,
+        "waterActive": 0,
+        "active": false
+      }
+    },
+    "assetsLoaded": 28,
+    "assetsTotal": 28,
+    "showPerfHud": true
+  },
+  "captures": {
+    "shop": {
+      "file": "shop.png",
+      "bytes": 349633,
+      "state": "shop",
+      "biome": "georgetown",
+      "score": 0,
+      "combo": 0
+    }
+  },
+  "luminance": null,
+  "consoleErrors": []
+}
