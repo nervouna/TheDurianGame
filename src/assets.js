@@ -33,7 +33,14 @@ const SPRITE_MANIFEST = {
   boss_naga: './assets/sprites/boss_naga.png',
   boss_wafer: './assets/sprites/boss_wafer.png',
   boss_leviathan: './assets/sprites/boss_leviathan.png',
-  boss_emperor: './assets/sprites/boss_emperor.png'
+  boss_emperor: './assets/sprites/boss_emperor.png',
+  platform_georgetown: './assets/sprites/platform_georgetown.png',
+  platform_chewjetty: './assets/sprites/platform_chewjetty.png',
+  platform_kekloksi: './assets/sprites/platform_kekloksi.png',
+  platform_bayanlepas: './assets/sprites/platform_bayanlepas.png',
+  platform_ferry: './assets/sprites/platform_ferry.png',
+  platform_orchard: './assets/sprites/platform_orchard.png',
+  platform_hive: './assets/sprites/platform_hive.png'
 };
 
 export const hdAssets = {
@@ -215,11 +222,13 @@ export function initHDAssets() {
   for (const [key, url] of sprEntries) {
     const img = new Image();
     img.onload = () => {
-      const entry = {
-        normal: img,
-        flash: bakeTintedCanvas(img, [255, 255, 255], 1.0, true),
-        poison: bakeTintedCanvas(img, [132, 240, 38], 0.52, false)
-      };
+      const entry = key.startsWith('platform_')
+        ? { normal: img }
+        : {
+            normal: img,
+            flash: bakeTintedCanvas(img, [255, 255, 255], 1.0, true),
+            poison: bakeTintedCanvas(img, [132, 240, 38], 0.52, false)
+          };
       if (key.startsWith('hero_') || key.startsWith('vehicle_')) {
         const rimAccent = key === 'hero_anand' ? [114, 239, 221] : [255, 214, 102];
         entry.silhouetteRim = bakeSilhouetteRimCanvas(img, rimAccent);
