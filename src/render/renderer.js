@@ -14,8 +14,8 @@ import {
   drawProp,
   drawRuin
 } from '../sprites.js';
-import { drawCables } from '../sim/cables.js';
-import { drawPerkEffects } from '../sim/perks.js';
+import { drawCables } from './cables_fx.js';
+import { drawPerkEffects } from './perk_fx.js';
 import { DURIAN_VARIETIES, GROUND_Y } from '../world.js';
 import { drawHUD, drawOverlay, drawAttractOverlay } from '../ui.js';
 import { sfx } from '../audio.js';

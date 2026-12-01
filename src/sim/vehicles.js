@@ -33,7 +33,7 @@ import {
   triggerVehicleMountImpulse,
   triggerVehicleJumpImpulse,
   triggerVehicleRecoilImpulse
-} from '../render/animation.js';
+} from './animation_state.js';
 
 export function spawnVehicleEntity(def) {
   const mechMult = hasPerk('slug_mechanic') ? 1.6 : 1.0;
