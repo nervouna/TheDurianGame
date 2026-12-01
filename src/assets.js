@@ -84,6 +84,84 @@ function bakeTintedCanvas(img, tintRgb, strength = 0.5, whiteout = false) {
   return c;
 }
 
+function bakeSilhouetteRimCanvas(img, accentRgb = [255, 214, 102]) {
+  const w = img.width;
+  const h = img.height;
+  const { c, cx } = makeOffscreen(w, h);
+  if (!w || !h) return c;
+  cx.drawImage(img, 0, 0);
+
+  try {
+    const id = cx.getImageData(0, 0, w, h);
+    const src = id.data;
+    const out = cx.createImageData(w, h);
+    const dst = out.data;
+    const edgeMask = new Uint8Array(w * h);
+
+    const isOpaque = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return false;
+      return src[(y * w + x) * 4 + 3] > 64;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const opaque = isOpaque(x, y);
+        let isEdge = false;
+        if (!opaque) {
+          for (let dy = -1; dy <= 1 && !isEdge; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx !== 0 || dy !== 0) {
+                if (isOpaque(x + dx, y + dy)) {
+                  isEdge = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (isEdge) edgeMask[p] = 1;
+        } else if (
+          !isOpaque(x - 1, y) ||
+          !isOpaque(x + 1, y) ||
+          !isOpaque(x, y - 1) ||
+          !isOpaque(x, y + 1)
+        ) {
+          edgeMask[p] = 2;
+        }
+      }
+    }
+
+    const [ar, ag, ab] = accentRgb;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const i = p * 4;
+        if (edgeMask[p] > 0) {
+          dst[i] = 14;
+          dst[i + 1] = 9;
+          dst[i + 2] = 24;
+          dst[i + 3] = edgeMask[p] === 1 ? 245 : 235;
+          continue;
+        }
+        if (!isOpaque(x, y)) continue;
+        const nearBoundary =
+          (x > 0 && edgeMask[p - 1] === 2) ||
+          (x + 1 < w && edgeMask[p + 1] === 2) ||
+          (y > 0 && edgeMask[p - w] === 2) ||
+          (y + 1 < h && edgeMask[p + w] === 2);
+        if (nearBoundary) {
+          dst[i] = ar;
+          dst[i + 1] = ag;
+          dst[i + 2] = ab;
+          dst[i + 3] = 145;
+        }
+      }
+    }
+    cx.putImageData(out, 0, 0);
+  } catch (_) {}
+  return c;
+}
+
 function bakeSeamlessParallaxBg(img) {
   // Creates a 2048x576 horizontally mirrored seamless loop canvas so scrolling has ZERO hard seams!
   const w = img.width || 1024;
@@ -142,6 +220,10 @@ export function initHDAssets() {
         flash: bakeTintedCanvas(img, [255, 255, 255], 1.0, true),
         poison: bakeTintedCanvas(img, [132, 240, 38], 0.52, false)
       };
+      if (key.startsWith('hero_') || key.startsWith('vehicle_')) {
+        const rimAccent = key === 'hero_anand' ? [114, 239, 221] : [255, 214, 102];
+        entry.silhouetteRim = bakeSilhouetteRimCanvas(img, rimAccent);
+      }
       if (key === 'boss_emperor') {
         entry.mutated = bakeTintedCanvas(img, [163, 230, 53], 0.45, false);
       }

@@ -62,7 +62,8 @@ const loopCallbacks = {
       atmosphere,
       shockwaves,
       waterRegion,
-      chromaPulse: G.chromaPulse
+      chromaPulse: G.chromaPulse,
+      reduceFlashing: Boolean(G.reduceFlashing)
     });
   }
 };

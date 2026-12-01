@@ -228,8 +228,8 @@ function bakeBillowSequence(ramps, outlineUntil = 6) {
 // Bake Metal Slug signature 8-frame billowing fireball -> dark smoke explosion sheet!
 export function bakeExplosionFrames() {
   return bakeBillowSequence([
-    ['#ff9e00', '#ffbe0b', '#fff3b0', '#ffffff', '#ffffff'],
-    ['#d00000', '#fb5607', '#ffbe0b', '#fff3b0', '#ffffff'],
+    ['#fb5607', '#ff9e00', '#ffbe0b', '#fff3b0', '#ffffff'],
+    ['#d00000', '#fb5607', '#ff9e00', '#ffbe0b', '#fff3b0'],
     ['#6a040f', '#d00000', '#fb5607', '#ffbe0b', '#fff3b0'],
     ['#370617', '#6a040f', '#dc2f02', '#f48c06', '#ffba08'],
     ['#241926', '#3d2638', '#9d0208', '#e85d04', '#faa307'],
@@ -244,8 +244,8 @@ export function bakeSpecialExplosionSets() {
   return {
     // Bio-Gas + Fire = Purple-Lime-Gold Thermobaric Blast!
     thermobaric: bakeBillowSequence([
-      ['#a3e635', '#bef264', '#fef08a', '#ffffff', '#ffffff'],
       ['#7209b7', '#b5179e', '#a3e635', '#fef08a', '#ffffff'],
+      ['#5a189a', '#b5179e', '#f72585', '#a3e635', '#fef08a'],
       ['#3c096c', '#7209b7', '#f72585', '#a3e635', '#fff3b0'],
       ['#240046', '#5a189a', '#b5179e', '#ff9e00', '#fde047'],
       ['#1b1528', '#3c096c', '#7b2cbf', '#e85d04', '#ffbe0b'],
@@ -255,8 +255,8 @@ export function bakeSpecialExplosionSets() {
     ], 6),
     // Cryo Freeze Shatter Burst!
     cryo: bakeBillowSequence([
-      ['#00b4d8', '#90e0ef', '#caf0f8', '#ffffff', '#ffffff'],
-      ['#0077b6', '#00b4d8', '#90e0ef', '#ffffff', '#ffffff'],
+      ['#0077b6', '#00b4d8', '#48cae4', '#caf0f8', '#ffffff'],
+      ['#023e8a', '#0077b6', '#00b4d8', '#90e0ef', '#caf0f8'],
       ['#023e8a', '#0077b6', '#48cae4', '#caf0f8', '#ffffff'],
       ['#03045e', '#023e8a', '#0096c7', '#90e0ef', '#caf0f8'],
       ['#141b38', '#1d2d5c', '#0077b6', '#48cae4', '#90e0ef'],

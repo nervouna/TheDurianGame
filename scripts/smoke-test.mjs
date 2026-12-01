@@ -120,7 +120,20 @@ if (!globalThis.performance) {
 globalThis.requestAnimationFrame = () => {};
 
 await import('../src/game.js');
-const { G } = await import('../src/core/state.js');
+const {
+  G,
+  PREFS_KEY,
+  MAX_ACTIVE_POPUPS,
+  POPUP_MERGE_WINDOW_SEC,
+  POPUP_MERGE_RADIUS_PX,
+  POPUP_PRIORITY,
+  classifyPopupPriority,
+  addPopup,
+  loadPrefs,
+  setReduceFlashing,
+  toggleReduceFlashing,
+  rng
+} = await import('../src/core/state.js');
 const {
   MAX_LIGHTS,
   MAX_SHOCKWAVES,
@@ -171,6 +184,7 @@ const {
   bakeDebris,
   drawDurianFlail,
   drawHero,
+  drawHeroSilhouetteRim,
   drawVehicle,
   drawProp,
   drawRuin
@@ -204,7 +218,7 @@ const {
 } = await import('../src/sim/perks.js');
 const { applyBootQueryParams } = await import('../src/core/bridge.js');
 const { hasInputOverride } = await import('../src/core/input.js');
-const { getHeroPortraitMood, drawHUD } = await import('../src/ui.js');
+const { getHeroPortraitMood, drawHUD, drawOverlay } = await import('../src/ui.js');
 const {
   HUD_WIDTH,
   HUD_HEIGHT,
@@ -4473,6 +4487,446 @@ function createMockAudioContext(sampleRate = 44100) {
           `Expected live stage banner to hold steady ${STAGE_BANNER_STEADY_COLOR} after entry, got ${bannerEntry?.fill}`
         );
         api.stepFrames(1);
+      }
+    }
+  }
+
+  // 22f. V21-3 Combat Readability: Popup Budget, Hero Silhouette & Reduce Flashing
+  {
+    assert(MAX_ACTIVE_POPUPS === 4, `Expected MAX_ACTIVE_POPUPS === 4, got ${MAX_ACTIVE_POPUPS}`);
+    assert(
+      POPUP_MERGE_WINDOW_SEC === 0.4 && POPUP_MERGE_RADIUS_PX === 48,
+      `Expected merge window 0.4s / radius 48px, got ${POPUP_MERGE_WINDOW_SEC} / ${POPUP_MERGE_RADIUS_PX}`
+    );
+    assert(
+      POPUP_PRIORITY.HERO === 3 &&
+        POPUP_PRIORITY.REACTION === 2 &&
+        POPUP_PRIORITY.ONOMATOPOEIA === 1 &&
+        POPUP_PRIORITY.DAMAGE === 0,
+      `Unexpected POPUP_PRIORITY map: ${JSON.stringify(POPUP_PRIORITY)}`
+    );
+    assert(PREFS_KEY === 'durian_slug_penang_prefs_v1', `Unexpected PREFS_KEY: ${PREFS_KEY}`);
+
+    // Priority classification coverage
+    const heroSamples = [
+      '-14 ALAMAK!',
+      '娘惹盾抵挡!',
+      '续命金牌发动!! 满血复活! (剩余+1UP)',
+      '炫榴莲! +35HP 上火UP!',
+      '上火狂暴!! SUPER FEVER!!',
+      '榴莲果肉 +2 (按L炫!)',
+      '[M] 猫山王黄金锤 入手!',
+      '猫山王黄金锤',
+      '该榴莲弹药用完啦!',
+      '弃车自爆冲锋!! SLUG EJECT!!',
+      '二段跳!',
+      'KAMXIA BOSS! 发酵臭榴莲拿去!',
+      'STEADY LAH! 前面有改装花三轮车[F]!'
+    ];
+    for (const s of heroSamples) {
+      assert(
+        classifyPopupPriority(s) === POPUP_PRIORITY.HERO,
+        `Expected HERO priority for '${s}', got ${classifyPopupPriority(s)}`
+      );
+    }
+
+    const reactionSamples = [
+      '毒火沼气大轰爆!! THERMOBARIC!!',
+      '破冰碎裂!! SHATTER!',
+      '液氮寒潮爆发!! FREEZE ALL!',
+      '引力坍缩爆!! VORTEX!',
+      '铁锅激光炮!! WOK BEAM!',
+      '子母炎爆弹!! INFERNO!',
+      '核爆弃车!! NUCLEAR EJECT!!',
+      '核爆小贩!! NUCLEAR HAWKER!',
+      'PART BREAK! TURRET',
+      'FINAL BLOW!!',
+      '拉茶雷暴!! TEH ZAP!',
+      '破盾!! SHIELD BREAK!'
+    ];
+    for (const s of reactionSamples) {
+      assert(
+        classifyPopupPriority(s) === POPUP_PRIORITY.REACTION,
+        `Expected REACTION priority for '${s}', got ${classifyPopupPriority(s)}`
+      );
+    }
+
+    const onoSamples = [
+      'KABOOM!!',
+      'SHIOK!',
+      'BAU BUSUK! 毒香弥漫!',
+      'PADU!',
+      'STEADY',
+      'WRECKED!',
+      '弹反! DEFLECT!',
+      'HOME RUN!! 拍飞自爆水母!',
+      '*BURP!* 榴莲毒火嗝!',
+      '高压电塔!! PYLON!',
+      '炒粿条铁锅飞天啦!!'
+    ];
+    for (const s of onoSamples) {
+      assert(
+        classifyPopupPriority(s) === POPUP_PRIORITY.ONOMATOPOEIA,
+        `Expected ONOMATOPOEIA priority for '${s}', got ${classifyPopupPriority(s)}`
+      );
+    }
+
+    for (const dmg of ['-18', '-120', '-42 ×3']) {
+      assert(
+        classifyPopupPriority(dmg) === POPUP_PRIORITY.DAMAGE,
+        `Expected DAMAGE priority for '${dmg}', got ${classifyPopupPriority(dmg)}`
+      );
+    }
+
+    // Merge rule within 0.4 s & 48 px, plus non-merge outside time/radius, and zero rng() mutation
+    const savedTime = G.time;
+    const savedSeed = G.seed;
+    try {
+      G.popups.length = 0;
+      api.setSeed(9876);
+      const rngBefore = rng();
+      api.setSeed(9876);
+
+      G.time = 10.0;
+      const m1 = addPopup(100, 100, 'KABOOM!!', '#ff9f1c', 1.2);
+      assert(m1 && G.popups.length === 1 && m1.text === 'KABOOM!!', 'Initial popup failed');
+
+      G.time = 10.25;
+      m1.life = 0.2;
+      const m2 = addPopup(130, 130, 'KABOOM!!', '#ff9f1c', 1.2);
+      assert(
+        G.popups.length === 1 && m2 === m1 && m1.text === 'KABOOM!! ×2' && m1.life === m1.maxLife,
+        `Expected merge ×2 and life refresh within 0.4s & 48px, got len=${G.popups.length} text='${m1.text}' life=${m1.life}`
+      );
+
+      G.time = 10.55;
+      addPopup(100, 100, 'KABOOM!!', '#ff9f1c', 1.2);
+      assert(
+        G.popups.length === 1 && m1.text === 'KABOOM!! ×3',
+        `Expected merge ×3 based on lastMergeTime, got len=${G.popups.length} text='${m1.text}'`
+      );
+
+      // Non-merge outside 0.4 s window
+      G.time = 11.0;
+      addPopup(100, 100, 'KABOOM!!', '#ff9f1c', 1.2);
+      assert(
+        G.popups.length === 2,
+        `Expected separate popup outside 0.4s window, got len=${G.popups.length}`
+      );
+
+      // Non-merge outside 48 px Euclidean radius
+      addPopup(149, 100, 'KABOOM!!', '#ff9f1c', 1.2);
+      assert(
+        G.popups.length === 3,
+        `Expected separate popup outside 48px radius (dist=49), got len=${G.popups.length}`
+      );
+
+      // Cap of 4 + priority eviction + oldest tie-break + drop strictly lower incoming
+      G.popups.length = 0;
+      G.time = 20.0;
+      addPopup(40, 100, '-15', '#ffffff');
+      addPopup(100, 100, 'SHIOK!', '#ffd166');
+      addPopup(160, 100, 'THERMOBARIC!!', '#f72585');
+      addPopup(220, 100, '-12 ALAMAK!', '#ff4d6d');
+      assert(G.popups.length === 4, `Expected 4 active popups, got ${G.popups.length}`);
+
+      // Incoming ONOMATOPOEIA evicts DAMAGE ('-15')
+      addPopup(280, 100, 'PADU!', '#ffd166');
+      assert(G.popups.length === 4, 'Expected popup count capped at 4');
+      assert(!G.popups.some((p) => p.text === '-15'), 'Expected lowest-priority DAMAGE to be evicted first');
+
+      // Incoming REACTION evicts oldest ONOMATOPOEIA ('SHIOK!'), preserving newer 'PADU!'
+      addPopup(340, 100, 'SHATTER!', '#67e8f9');
+      assert(G.popups.length === 4, 'Expected popup count capped at 4');
+      assert(!G.popups.some((p) => p.text === 'SHIOK!'), 'Expected oldest ONOMATOPOEIA to be evicted on tie');
+      assert(G.popups.some((p) => p.text === 'PADU!'), 'Expected newer ONOMATOPOEIA to survive');
+
+      // Incoming DAMAGE strictly lower than remaining [HERO, REACTION, REACTION, ONOMATOPOEIA] -> dropped
+      const droppedDmg = addPopup(400, 100, '-99', '#ffffff');
+      assert(droppedDmg === null && G.popups.length === 4, 'Expected strictly lower incoming popup to be dropped');
+      assert(!G.popups.some((p) => p.text === '-99'), 'Dropped popup must not enter G.popups');
+
+      // Fill 4 HERO popups: strictly lower REACTION is dropped, incoming HERO evicts oldest HERO
+      G.popups.length = 0;
+      addPopup(40, 100, '二段跳!', '#72efdd');
+      addPopup(100, 100, '娘惹盾抵挡!', '#72efdd');
+      addPopup(160, 100, '猫山王黄金锤', '#fde047');
+      addPopup(220, 100, '-8 ALAMAK!', '#ff4d6d');
+      assert(addPopup(280, 100, 'THERMOBARIC!!', '#f72585') === null, 'Expected REACTION dropped when 4 HERO popups active');
+      addPopup(300, 100, '上火狂暴!! SUPER FEVER!!', '#ffbe0b');
+      assert(G.popups.length === 4, 'Expected 4 popups after HERO eviction');
+      assert(!G.popups.some((p) => p.text === '二段跳!'), 'Expected oldest HERO popup to be evicted first');
+
+      const rngAfter = rng();
+      assert(rngBefore === rngAfter, 'addPopup() must never consume rng()');
+    } finally {
+      G.popups.length = 0;
+      G.time = savedTime;
+      api.setSeed(savedSeed);
+    }
+
+    // Hero silhouette rim: HD mock + procedural fallback + vehicle rider + renderScene order check
+    {
+      api.loadMission(0, 'ah_keong');
+      const heroCalls = [];
+      const mockRim = { width: 68, height: 98 };
+      const prevHeroSpr = hdAssets.sprites.hero_ah_keong;
+      try {
+        hdAssets.sprites.hero_ah_keong = {
+          normal: { width: 68, height: 98 },
+          flash: { width: 68, height: 98 },
+          poison: { width: 68, height: 98 },
+          silhouetteRim: mockRim
+        };
+        const rimSpy = {
+          ...makeMockCanvas(512, 288).getContext('2d'),
+          drawImage(img) {
+            heroCalls.push(img);
+          }
+        };
+        drawHeroSilhouetteRim(rimSpy, G.hero, G.time, true);
+        assert(heroCalls.includes(mockRim), 'Expected drawHeroSilhouetteRim to render hdAssets silhouetteRim');
+
+        hdAssets.sprites.hero_ah_keong = null;
+        const procStrokes = [];
+        const procSpy = {
+          ...makeMockCanvas(512, 288).getContext('2d'),
+          fillRect(x, y, w, h) {
+            procStrokes.push({ x, y, w, h, fill: this.fillStyle });
+          }
+        };
+        drawHeroSilhouetteRim(procSpy, G.hero, G.time, false);
+        assert(
+          procStrokes.some((r) => r.fill === '#0e0918'),
+          'Expected procedural drawHeroSilhouetteRim fallback to draw #0e0918 silhouette edges'
+        );
+
+        // Mounted vehicle silhouette rim check
+        api.jumpToVehicleCombat(0, 'ah_keong');
+        assert(G.hero && G.hero.vehicle, 'Expected mounted vehicle for silhouette check');
+        const vehStrokes = [];
+        const vehSpy = {
+          ...makeMockCanvas(512, 288).getContext('2d'),
+          arc() {
+            vehStrokes.push(this.strokeStyle);
+          },
+          fillRect() {
+            vehStrokes.push(this.fillStyle);
+          }
+        };
+        drawHeroSilhouetteRim(vehSpy, G.hero, G.time, false);
+        assert(
+          vehStrokes.includes('#0e0918'),
+          'Expected vehicle rider silhouette rim to draw #0e0918 outline'
+        );
+
+        // renderScene ordering check: silhouette rim runs AFTER explosions and BEFORE popups
+        api.loadMission(0, 'ah_keong');
+        G.explosions.push({ x: G.hero.x, y: G.hero.y - 20, delay: 0, frame: 1, frameTimer: 0, style: 'thermobaric', scale: 1 });
+        addPopup(G.hero.x, G.hero.y - 48, 'THERMOBARIC!!', '#f72585');
+        const orderEvents = [];
+        const orderSpy = {
+          ...makeMockCanvas(1024, 576).getContext('2d'),
+          canvas: { width: 1024, height: 576 },
+          drawImage(img) {
+            if (img === getArtCache().thermobaricExplosions[1]) orderEvents.push('explosion');
+            if (img === mockRim) orderEvents.push('silhouette');
+          },
+          fillText(txt) {
+            if (String(txt).includes('THERMOBARIC')) orderEvents.push('popup');
+          }
+        };
+        hdAssets.sprites.hero_ah_keong = {
+          normal: { width: 68, height: 98 },
+          flash: { width: 68, height: 98 },
+          poison: { width: 68, height: 98 },
+          silhouetteRim: mockRim
+        };
+        renderScene(orderSpy, 1024, 576);
+        const expIdx = orderEvents.indexOf('explosion');
+        const silIdx = orderEvents.lastIndexOf('silhouette');
+        const popIdx = orderEvents.indexOf('popup');
+        assert(
+          expIdx !== -1 && silIdx > expIdx && popIdx > silIdx,
+          `Expected explosion -> silhouette -> popup draw order, got ${JSON.stringify(orderEvents)}`
+        );
+      } finally {
+        hdAssets.sprites.hero_ah_keong = prevHeroSpr;
+      }
+    }
+
+    // Reduce Flashing Pause toggle, localStorage persistence, save isolation & presentation-only halving
+    {
+      const savedPrefsRaw = globalThis.localStorage.getItem(PREFS_KEY);
+      const saveBefore = globalThis.localStorage.getItem('durian_slug_penang_save_v1');
+      const prevReduce = G.reduceFlashing;
+      try {
+        setReduceFlashing(false);
+        assert(G.reduceFlashing === false, 'Expected default reduceFlashing === false');
+        assert(
+          globalThis.localStorage.getItem('durian_slug_penang_save_v1') === saveBefore,
+          'setReduceFlashing must never mutate durian_slug_penang_save_v1'
+        );
+
+        api.loadMission(0, 'ah_keong');
+        tapKey('Escape');
+        assert(G.state === 'paused' && G.pauseIndex === 0, 'Expected Escape to enter paused menu at index 0');
+
+        // Navigate across all 5 pause items and back
+        for (let expected = 1; expected <= 4; expected++) {
+          tapKey('KeyS');
+          assert(G.pauseIndex === expected, `Expected pauseIndex ${expected}, got ${G.pauseIndex}`);
+        }
+        tapKey('KeyS');
+        assert(G.pauseIndex === 0, `Expected pauseIndex wrap to 0, got ${G.pauseIndex}`);
+        tapKey('KeyW');
+        assert(G.pauseIndex === 4, `Expected pauseIndex reverse wrap to 4, got ${G.pauseIndex}`);
+        tapKey('KeyS');
+        tapKey('KeyS');
+        tapKey('KeyS');
+        assert(G.pauseIndex === 2, `Expected pauseIndex === 2 (Reduce Flash), got ${G.pauseIndex}`);
+
+        const makePauseSpy = () => {
+          const texts = [];
+          const base = makeMockCanvas(1024, 576).getContext('2d');
+          return {
+            texts,
+            ctx: {
+              ...base,
+              fillText(txt) {
+                texts.push(String(txt));
+              }
+            }
+          };
+        };
+
+        const pauseOffSpy = makePauseSpy();
+        renderUI(pauseOffSpy.ctx, 1024, 576);
+        assert(
+          pauseOffSpy.texts.some((t) => t.includes('REDUCE FLASH: OFF')),
+          `Expected Pause menu to render REDUCE FLASH: OFF, saw ${JSON.stringify(pauseOffSpy.texts)}`
+        );
+
+        // Toggle Reduce Flashing ON via Pause confirm
+        tapKey('KeyJ');
+        assert(G.reduceFlashing === true, 'Expected confirm on pauseIndex 2 to toggle reduceFlashing ON');
+        assert(G.state === 'paused', 'Toggling Reduce Flash should stay in Pause menu');
+        assert(
+          globalThis.localStorage.getItem(PREFS_KEY) === JSON.stringify({ reduceFlashing: true }),
+          `Expected prefs persisted in ${PREFS_KEY}, got ${globalThis.localStorage.getItem(PREFS_KEY)}`
+        );
+        assert(loadPrefs().reduceFlashing === true, 'Expected loadPrefs() to read reduceFlashing=true');
+        assert(
+          globalThis.localStorage.getItem('durian_slug_penang_save_v1') === saveBefore,
+          'Pause Reduce Flash toggle must never mutate durian_slug_penang_save_v1'
+        );
+
+        const pauseOnSpy = makePauseSpy();
+        renderUI(pauseOnSpy.ctx, 1024, 576);
+        assert(
+          pauseOnSpy.texts.some((t) => t.includes('REDUCE FLASH: ON')),
+          `Expected Pause menu to render REDUCE FLASH: ON, saw ${JSON.stringify(pauseOnSpy.texts)}`
+        );
+
+        // Presentation-only halving check without altering G.shakeMag / G.shakeTime / G.chromaPulse
+        tapKey('Escape');
+        assert(G.state === 'playing', 'Expected Escape to resume gameplay');
+        G.chromaPulse = 0.8;
+        G.shakeMag = 10;
+        G.shakeTime = 0.25;
+        api.setFxPreset('FULL');
+        assert(G.chromaPulse === 0.8, `Expected G.chromaPulse sim field unchanged, got ${G.chromaPulse}`);
+        assert(
+          Math.abs(api.getRenderInfo().lastChromaPulse - 0.4) < 1e-6,
+          `Expected presentation lastChromaPulse === 0.4 when reduceFlashing=true, got ${api.getRenderInfo().lastChromaPulse}`
+        );
+
+        let maxRenderShakeTx = 0;
+        const shakeSpyBase = makeMockCanvas(1024, 576).getContext('2d');
+        const shakeSpy = {
+          ...shakeSpyBase,
+          translate(x) {
+            if (x !== 0 && Math.abs(x) <= 20) {
+              maxRenderShakeTx = Math.max(maxRenderShakeTx, Math.abs(x));
+            }
+          }
+        };
+        for (let i = 0; i < 30; i++) {
+          renderScene(shakeSpy, 1024, 576);
+        }
+        assert(
+          G.shakeMag === 10 && G.shakeTime === 0.25,
+          `Expected sim shake fields untouched, got mag=${G.shakeMag} time=${G.shakeTime}`
+        );
+        assert(
+          maxRenderShakeTx <= 5,
+          `Expected presentation shake offset <= 5 when reduceFlashing=true, got ${maxRenderShakeTx}`
+        );
+
+        // Boss intro flash alpha halved when reduceFlashing=true
+        const collectIntroFlashAlpha = (reduceFlag) => {
+          const alphas = [];
+          const base = makeMockCanvas(1024, 576).getContext('2d');
+          let lastStyle = '';
+          const spy = {
+            ...base,
+            set fillStyle(v) {
+              lastStyle = String(v);
+            },
+            get fillStyle() {
+              return lastStyle;
+            },
+            fillRect() {
+              if (lastStyle.startsWith('rgba(255, 255, 255,')) {
+                alphas.push(Number(lastStyle.match(/rgba\(255, 255, 255,\s*([\d.]+)\)/)?.[1] || 0));
+              }
+            }
+          };
+          drawOverlay(spy, {
+            state: 'playing',
+            mode: 'campaign',
+            time: 1.0,
+            hero: G.hero,
+            runPerks: [],
+            save: G.save
+          });
+          drawHUD(spy, {
+            state: 'playing',
+            mode: 'campaign',
+            time: 1.0,
+            hero: G.hero,
+            flail: G.flail,
+            pows: [],
+            runPerks: [],
+            score: 0,
+            coins: 0,
+            combo: 0,
+            comboTimer: 0,
+            stageIndex: 0,
+            letterbox: 1,
+            reduceFlashing: reduceFlag,
+            bossIntro: { timer: 2.0, maxTimer: 2.0, bossType: 'boss', name: 'KRAKEN', subtitle: 'TEST', accentColor: '#ffbe0b' }
+          });
+          return Math.max(0, ...alphas);
+        };
+        const fullFlashAlpha = collectIntroFlashAlpha(false);
+        const reducedFlashAlpha = collectIntroFlashAlpha(true);
+        assert(
+          Math.abs(fullFlashAlpha - 0.48) < 1e-4 && Math.abs(reducedFlashAlpha - 0.24) < 1e-4,
+          `Expected boss intro flash alpha 0.48 -> 0.24 when reduceFlashing=true, got ${fullFlashAlpha} -> ${reducedFlashAlpha}`
+        );
+
+        assert(toggleReduceFlashing() === false, 'Expected toggleReduceFlashing() to toggle back to false');
+      } finally {
+        G.chromaPulse = 0;
+        G.shakeMag = 0;
+        G.shakeTime = 0;
+        G.reduceFlashing = prevReduce;
+        if (savedPrefsRaw === null) {
+          if (globalThis.localStorage._store) delete globalThis.localStorage._store[PREFS_KEY];
+        } else {
+          globalThis.localStorage.setItem(PREFS_KEY, savedPrefsRaw);
+        }
       }
     }
   }

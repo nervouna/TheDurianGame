@@ -6,6 +6,7 @@ import {
   drawPlatforms,
   drawGround,
   drawHero,
+  drawHeroSilhouetteRim,
   drawVehicle,
   drawDurianFlail,
   drawDurianBall,
@@ -76,6 +77,7 @@ function buildUIState(renderInfo = null) {
     toastTimer: G.toastTimer,
     muted: sfx.muted,
     showPerfHud: G.showPerfHud !== false,
+    reduceFlashing: Boolean(G.reduceFlashing),
     fps,
     renderBackend,
     fxPreset,
@@ -208,10 +210,11 @@ function drawBossTelegraph(ctx, e, time) {
 
 function drawParryFlashes(ctx) {
   if (!Array.isArray(G.parryFlashes) || G.parryFlashes.length === 0) return;
+  const flashScale = G.reduceFlashing ? 0.5 : 1;
   for (const pf of G.parryFlashes) {
     const maxL = Math.max(0.01, pf.maxLife || 0.22);
     const t = Math.max(0, Math.min(1, 1 - pf.life / maxL));
-    const alpha = Math.max(0, Math.min(1, pf.life / maxL));
+    const alpha = Math.max(0, Math.min(1, pf.life / maxL)) * flashScale;
     const r = Math.round(6 + t * (pf.radius || 26));
 
     ctx.save();
@@ -473,6 +476,15 @@ function drawWorldEntities(ctx, art) {
   }
 
   drawParryFlashes(ctx);
+
+  for (const [pl, fl] of [
+    [G.coopHero, G.coopFlail],
+    [G.hero, G.flail]
+  ]) {
+    if (!pl || pl.hp <= 0) continue;
+    drawHeroSilhouetteRim(ctx, pl, G.time, Boolean(fl && fl.state !== 'idle'));
+  }
+
   drawMission1Cues(ctx);
 
   for (const pp of G.popups) {
@@ -512,8 +524,9 @@ export function renderScene(
   }
 
   if (G.shakeTime > 0) {
-    const sx = (Math.random() - 0.5) * G.shakeMag * 2;
-    const sy = (Math.random() - 0.5) * G.shakeMag * 2;
+    const shakeScale = G.reduceFlashing ? 0.5 : 1;
+    const sx = (Math.random() - 0.5) * G.shakeMag * 2 * shakeScale;
+    const sy = (Math.random() - 0.5) * G.shakeMag * 2 * shakeScale;
     ctx.translate(Math.round(sx), Math.round(sy));
   }
 

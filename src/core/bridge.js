@@ -324,6 +324,7 @@ export function createInspectionBridge(loopCallbacks) {
     if (pipeline && typeof pipeline.getInfo === 'function') {
       return pipeline.getInfo();
     }
+    const flashScale = G.reduceFlashing ? 0.5 : 1.0;
     return {
       backend: 'canvas2d',
       preset: normalizeFxPreset(G.fxPreset, 'FULL'),
@@ -332,7 +333,8 @@ export function createInspectionBridge(loopCallbacks) {
       webglAvailable: false,
       lastLightCount: 0,
       lastShockwaveCount: 0,
-      lastChromaPulse: Number(G.chromaPulse) || 0,
+      lastChromaPulse: (Number(G.chromaPulse) || 0) * flashScale,
+      reduceFlashing: Boolean(G.reduceFlashing),
       waterRegion: computeWaterRegion(G.currentBiome, G.camX)
     };
   }

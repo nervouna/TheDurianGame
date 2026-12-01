@@ -814,7 +814,8 @@ function drawBossIntroBanner(ctx, gs) {
   }
 
   if (elapsed < 0.14) {
-    ctx.fillStyle = `rgba(255, 255, 255, ${(1 - elapsed / 0.14) * 0.48})`;
+    const flashPeak = gs.reduceFlashing ? 0.24 : 0.48;
+    ctx.fillStyle = `rgba(255, 255, 255, ${(1 - elapsed / 0.14) * flashPeak})`;
     ctx.fillRect(introBox.x, introBox.y, introBox.w, introBox.h);
   }
 
@@ -1384,28 +1385,29 @@ function drawCodexScreen(ctx, gs) {
 
 function drawPauseOverlay(ctx, gs) {
   pxRect(ctx, 0, 0, W, H, 'rgba(10, 8, 20, 0.72)');
-  pxRect(ctx, 116, 56, 280, 176, 'rgba(22, 16, 38, 0.96)');
-  pxRect(ctx, 116, 56, 280, 3, '#ffd166');
+  pxRect(ctx, 116, 49, 280, 190, 'rgba(22, 16, 38, 0.96)');
+  pxRect(ctx, 116, 49, 280, 3, '#ffd166');
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 16px "Noto Sans SC", monospace';
-  ctx.fillText('PAUSED · 街机暂停喝杯茶', W / 2, 82);
+  ctx.fillText('PAUSED · 街机暂停喝杯茶', W / 2, 75);
 
   ctx.fillStyle = '#a3e635';
   ctx.font = '9px "Noto Sans SC", monospace';
   const perkNames = gs.runPerks.map((p) => p.name).slice(0, 3).join(' · ') || '暂无词条';
-  ctx.fillText(`当前秘传: ${perkNames}`, W / 2, 102);
+  ctx.fillText(`当前秘传: ${perkNames}`, W / 2, 95);
 
   const opts = [
     '继续战斗 · RESUME GAME [ESC/P]',
     `切换音乐音效 · AUDIO: ${gs.muted ? 'OFF' : 'ON'} [M]`,
+    `减少闪烁 · REDUCE FLASH: ${gs.reduceFlashing ? 'ON' : 'OFF'}`,
     '重新挑战本关 · RESTART STAGE [R]',
     '返回街机标题 · QUIT TO TITLE'
   ];
   opts.forEach((op, i) => {
     const sel = gs.pauseIndex === i;
-    const ry = 114 + i * 24;
+    const ry = 107 + i * 24;
     pxRect(ctx, 136, ry, 240, 20, sel ? 'rgba(255, 209, 102, 0.25)' : 'rgba(38, 30, 58, 0.9)');
     ctx.fillStyle = sel ? '#ffd166' : '#ffffff';
     ctx.font = 'bold 9px "Noto Sans SC", monospace';

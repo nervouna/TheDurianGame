@@ -62,6 +62,7 @@ uniform vec4 uWaterRegion;
 uniform int uShockwaveCount;
 uniform vec4 uShockwaves[MAX_SHOCKWAVES];
 uniform float uChromaPulse;
+uniform float uFlashScale;
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -82,9 +83,9 @@ vec3 extractEmissive(vec3 col) {
   float minC = min(col.r, min(col.g, col.b));
   float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float chromaGlow = smoothstep(0.72, 0.94, maxC * (0.45 + 0.55 * sat));
-  float whiteHotGlow = smoothstep(0.92, 1.0, luma);
-  float mask = max(chromaGlow, whiteHotGlow * 0.85);
+  float chromaGlow = smoothstep(0.74, 0.96, maxC * (0.38 + 0.62 * sat));
+  float whiteHotGlow = smoothstep(0.95, 1.0, luma);
+  float mask = max(chromaGlow, whiteHotGlow * 0.55);
   return col * mask;
 }
 
@@ -141,9 +142,15 @@ vec3 computeAtmosphere(vec2 uv) {
 }
 
 vec3 softShoulder(vec3 col) {
-  vec3 base = min(col, vec3(0.84));
-  vec3 over = max(col - vec3(0.84), vec3(0.0));
-  return base + 0.16 * (over / (vec3(0.16) + over));
+  float peak = max(col.r, max(col.g, col.b));
+  if (peak <= 0.78) return col;
+  float over = peak - 0.78;
+  float compressedPeak = 0.78 + 0.16 * (over / (0.28 + over));
+  vec3 huePreserved = col * (compressedPeak / peak);
+  vec3 perChanBase = min(col, vec3(0.78));
+  vec3 perChanOver = max(col - vec3(0.78), vec3(0.0));
+  vec3 perChan = perChanBase + 0.16 * (perChanOver / (vec3(0.28) + perChanOver));
+  return mix(huePreserved, perChan, 0.25);
 }
 
 vec2 distortShockwaves(vec2 uv, float aspectY) {
@@ -247,14 +254,20 @@ void main() {
     lightAccum += uLightColor[i] * (att * uLightParam[i].y);
   }
 
+  float lightPeak = max(lightAccum.r, max(lightAccum.g, lightAccum.b));
+  vec3 kneeLight = lightAccum / (vec3(1.0) + lightAccum * 0.9);
+  vec3 hueLight = lightPeak > 0.0001 ? lightAccum / (1.0 + lightPeak * 1.15) : vec3(0.0);
+  vec3 cappedLight = mix(kneeLight, hueLight, 0.72) * clamp(uFlashScale, 0.25, 1.0);
+
   vec3 ambient = uAmbientTint * clamp(uShadowFloor, 0.55, 0.95);
-  vec3 litScene = sceneRgb * (ambient + lightAccum * 0.88) + lightAccum * 0.08;
+  vec3 litScene = sceneRgb * (ambient + cappedLight * 0.68) + cappedLight * 0.04;
 
   vec2 texel = 1.0 / max(uSceneResolution, vec2(1.0));
-  vec3 bloom = sampleSelectiveBloom(sampleUv, texel);
+  vec3 rawBloom = sampleSelectiveBloom(sampleUv, texel) * uBloomStrength;
+  vec3 bloom = rawBloom / (vec3(1.0) + rawBloom * 0.85);
   vec3 atmo = computeAtmosphere(lightUv);
 
-  vec3 shaded = softShoulder(litScene + bloom * uBloomStrength + atmo);
+  vec3 shaded = softShoulder(litScene + bloom + atmo);
   vec3 composited = shaded * (1.0 - uiColor.a) + uiColor.rgb;
 
   if (uFxPreset == 2) {
@@ -445,11 +458,24 @@ function resolveFloatBuffer(source, staging, expectedLength) {
   return staging;
 }
 
-function uploadLightingUniforms(gl, getUniformLocation, frameParams, lightCount, preset, staging) {
+function uploadLightingUniforms(
+  gl,
+  getUniformLocation,
+  frameParams,
+  lightCount,
+  preset,
+  staging,
+  flashScale = 1
+) {
   const camX = Number(frameParams?.camX ?? G.camX ?? 0);
   const uCamX = getUniformLocation('uCamX');
   if (uCamX !== null) {
     gl.uniform1f(uCamX, Number.isFinite(camX) ? camX : 0);
+  }
+
+  const uFlashScale = getUniformLocation('uFlashScale');
+  if (uFlashScale !== null) {
+    gl.uniform1f(uFlashScale, flashScale);
   }
 
   const effectiveLights = preset === 'RAW' ? 0 : lightCount;
@@ -508,7 +534,8 @@ function uploadLightingUniforms(gl, getUniformLocation, frameParams, lightCount,
     gl.uniform1f(uShadowFloor, Number.isFinite(atmo.shadowFloor) ? atmo.shadowFloor : 0.78);
   }
   if (uBloomStrength !== null) {
-    gl.uniform1f(uBloomStrength, Number.isFinite(atmo.bloomStrength) ? atmo.bloomStrength : 0.45);
+    const baseBloom = Number.isFinite(atmo.bloomStrength) ? atmo.bloomStrength : 0.45;
+    gl.uniform1f(uBloomStrength, baseBloom * flashScale);
   }
   if (uAtmoMode !== null) {
     gl.uniform1i(uAtmoMode, Number.isInteger(atmo.modeCode) ? atmo.modeCode : 0);
@@ -587,6 +614,7 @@ export function createRenderPipeline(displayCanvas, options = {}) {
   let lastLightCount = 0;
   let lastShockwaveCount = 0;
   let lastChromaPulse = 0;
+  let lastReduceFlashing = Boolean(G.reduceFlashing);
   let lastWaterRegion = computeWaterRegion(G.currentBiome, G.camX);
   G.fxPreset = currentPreset;
 
@@ -637,6 +665,7 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       lastLightCount,
       lastShockwaveCount,
       lastChromaPulse,
+      reduceFlashing: lastReduceFlashing,
       waterRegion: { ...lastWaterRegion }
     };
   }
@@ -679,8 +708,21 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       : 0;
     lastShockwaveCount = Math.max(0, Math.min(MAX_SHOCKWAVES, rawSwCount));
 
+    const reduceFlashing =
+      frameParams && frameParams.reduceFlashing !== undefined
+        ? Boolean(frameParams.reduceFlashing)
+        : Boolean(G.reduceFlashing);
+    lastReduceFlashing = reduceFlashing;
+    const rawFlashScale = Number(frameParams?.flashScale);
+    const flashScale = Number.isFinite(rawFlashScale)
+      ? Math.max(0, Math.min(1, rawFlashScale))
+      : reduceFlashing
+      ? 0.5
+      : 1.0;
+
     const rawChroma = Number(frameParams?.chromaPulse ?? G.chromaPulse ?? 0);
-    lastChromaPulse = Number.isFinite(rawChroma) ? Math.min(1, Math.max(0, rawChroma)) : 0;
+    const clampedChroma = Number.isFinite(rawChroma) ? Math.min(1, Math.max(0, rawChroma)) : 0;
+    lastChromaPulse = clampedChroma * flashScale;
 
     if (glState) {
       const { gl, program, vao, sceneTex, uiTex, getUniformLocation } = glState;
@@ -716,7 +758,15 @@ export function createRenderPipeline(displayCanvas, options = {}) {
       if (uTime !== null) gl.uniform1f(uTime, Number(frameParams?.time ?? G.time ?? 0));
       if (uFxPreset !== null) gl.uniform1i(uFxPreset, PRESET_CODES[currentPreset] ?? PRESET_CODES.FULL);
 
-      uploadLightingUniforms(gl, getUniformLocation, frameParams, lastLightCount, currentPreset, stagingLights);
+      uploadLightingUniforms(
+        gl,
+        getUniformLocation,
+        frameParams,
+        lastLightCount,
+        currentPreset,
+        stagingLights,
+        flashScale
+      );
       uploadPostFxUniforms(
         gl,
         getUniformLocation,
