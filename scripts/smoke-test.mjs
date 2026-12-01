@@ -4,6 +4,11 @@
 // Chemical Reactions (Thermobaric, Chain Lightning, Cryo Shatter), Vehicles + Anti-Air + Eject,
 // Kopitiam Shop Perk Draft + Purchase, Endless Waves 1 & 5, 5-Boss Rush, and Telemetry.
 
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
 function makeMockCanvas(width = 64, height = 64) {
   const listeners = new Map();
   return {
@@ -189,7 +194,7 @@ const {
   classifyVoiceArchetype
 } = await import('../src/audio/foley.js');
 const { ArcadeAudio, sfx } = await import('../src/audio.js');
-const { RUN_PERKS } = await import('../src/progression.js');
+const { RUN_PERKS, loadSaveData } = await import('../src/progression.js');
 const { spawnEnemy } = await import('../src/sim/enemies.js');
 const {
   PERK_SYNERGIES,
@@ -4205,6 +4210,278 @@ function createMockAudioContext(sampleRate = 44100) {
       'Expected renderUI to hide perf pill when showPerfHud=false'
     );
     tapKey('F3');
+  }
+
+  // 23. V21-0 Deterministic Simulation Baseline Verification / Recording
+  {
+    const recordBaseline = process.argv.includes('--record-baseline');
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const baselinePath = path.join(__dirname, 'baselines', 'v2.0-sim.json');
+    const saveKey = 'durian_slug_penang_save_v1';
+
+    const savedStore = globalThis.localStorage._store ? { ...globalThis.localStorage._store } : null;
+    const savedStorageValue = globalThis.localStorage.getItem(saveKey);
+    const savedState = {
+      save: G.save ? JSON.parse(JSON.stringify(G.save)) : null,
+      seed: G.seed,
+      difficultyIdx: G.difficultyIdx,
+      coopEnabled: G.coopEnabled,
+      selectedHeroIdx: G.selectedHeroIdx,
+      startStageIdx: G.startStageIdx,
+      mode: G.mode,
+      state: G.state,
+      attractMode: G.attractMode,
+      fxPreset: G.fxPreset,
+      showPerfHud: G.showPerfHud
+    };
+
+    const resetIsolatedSave = () => {
+      if (globalThis.localStorage._store) {
+        globalThis.localStorage._store = {};
+      }
+      G.save = loadSaveData();
+      G.difficultyIdx = 1;
+      G.coopEnabled = false;
+      G.selectedHeroIdx = 0;
+      G.startStageIdx = 0;
+      G.attractMode = false;
+    };
+
+    const extractCanonicalGameplayState = () => ({
+      state: G.state,
+      mode: G.mode,
+      stageIndex: G.stageIndex,
+      endlessWave: G.endlessWave,
+      score: G.score,
+      coins: G.coins,
+      combo: G.combo,
+      hero: G.hero
+        ? {
+            heroId: G.hero.heroId,
+            x: G.hero.x,
+            y: G.hero.y,
+            vx: G.hero.vx,
+            vy: G.hero.vy,
+            hp: G.hero.hp,
+            maxHp: G.hero.maxHp,
+            shield: G.hero.shield,
+            heat: G.hero.heat,
+            overheatTimer: G.hero.overheatTimer,
+            durianType: G.hero.durianType,
+            inVehicle: Boolean(G.hero.vehicle)
+          }
+        : null,
+      enemies: (G.enemies || []).map((e) => ({
+        type: e.type,
+        x: e.x,
+        y: e.y,
+        vx: e.vx,
+        vy: e.vy,
+        hp: e.hp,
+        maxHp: e.maxHp,
+        shieldHp: e.shieldHp,
+        freezeTimer: e.freezeTimer,
+        poisonTimer: e.poisonTimer,
+        burnTimer: e.burnTimer
+      })),
+      boss:
+        G.bossRef && G.bossRef.hp > 0
+          ? {
+              type: G.bossRef.type,
+              x: G.bossRef.x,
+              y: G.bossRef.y,
+              hp: G.bossRef.hp,
+              maxHp: G.bossRef.maxHp,
+              phase: G.bossRef.phase,
+              parts: Array.isArray(G.bossRef.parts)
+                ? G.bossRef.parts.map((pt) => ({
+                    id: pt.id,
+                    hp: pt.hp,
+                    maxHp: pt.maxHp,
+                    broken: Boolean(pt.broken)
+                  }))
+                : []
+            }
+          : null,
+      waves: (G.waves || []).map((w) => ({
+        triggerX: w.triggerX,
+        spawned: Boolean(w.spawned),
+        isBossWave: Boolean(w.isBossWave)
+      }))
+    });
+
+    const hashGameplayState = (gameplayState) =>
+      crypto.createHash('sha256').update(JSON.stringify(gameplayState)).digest('hex');
+
+    const normalizePlatforms = (list) =>
+      (list || []).map((pl) => ({ x: pl.x, y: pl.y, w: pl.w, h: pl.h ?? 8 }));
+
+    const runBaselineScenario = (seed, setupFn) => {
+      resetIsolatedSave();
+      api.clearInputState();
+      api.setSeed(seed);
+      setupFn();
+      let frame = 0;
+      api.setInputState(() => {
+        const f = frame++;
+        return {
+          keys: {
+            KeyD: true,
+            KeyJ: f % 30 >= 1 && f % 30 < 16
+          },
+          justPressed: {
+            KeyJ: f % 30 === 1,
+            KeyU: f % 40 === 20
+          }
+        };
+      });
+      api.stepFrames(120);
+      api.clearInputState();
+      return hashGameplayState(extractCanonicalGameplayState());
+    };
+
+    const collectBaselineDiffs = (expected, actual, prefix, diffs) => {
+      if (Object.is(expected, actual)) return;
+      if (
+        expected === null ||
+        actual === null ||
+        typeof expected !== 'object' ||
+        typeof actual !== 'object'
+      ) {
+        diffs.push(`${prefix}: expected ${JSON.stringify(expected)} !== actual ${JSON.stringify(actual)}`);
+        return;
+      }
+      if (Array.isArray(expected) !== Array.isArray(actual)) {
+        diffs.push(
+          `${prefix}: expected ${Array.isArray(expected) ? 'array' : 'object'} !== actual ${Array.isArray(actual) ? 'array' : 'object'}`
+        );
+        return;
+      }
+      if (Array.isArray(expected)) {
+        if (expected.length !== actual.length) {
+          diffs.push(`${prefix}.length: expected ${expected.length} !== actual ${actual.length}`);
+        }
+        const len = Math.min(expected.length, actual.length);
+        for (let i = 0; i < len; i++) {
+          collectBaselineDiffs(expected[i], actual[i], `${prefix}[${i}]`, diffs);
+        }
+        return;
+      }
+      const expKeys = Object.keys(expected);
+      const actKeys = Object.keys(actual);
+      for (const k of expKeys) {
+        if (!Object.prototype.hasOwnProperty.call(actual, k)) {
+          diffs.push(`${prefix}.${k}: missing in actual (expected ${JSON.stringify(expected[k])})`);
+        } else {
+          collectBaselineDiffs(expected[k], actual[k], `${prefix}.${k}`, diffs);
+        }
+      }
+      for (const k of actKeys) {
+        if (!Object.prototype.hasOwnProperty.call(expected, k)) {
+          diffs.push(`${prefix}.${k}: unexpected extra key (actual ${JSON.stringify(actual[k])})`);
+        }
+      }
+    };
+
+    try {
+      const attract61s = {
+        maxX: attractSummary.maxHeroX,
+        score: attractSummary.maxScore,
+        combo: attractSummary.maxCombo,
+        swings: attractSummary.sawSwings,
+        deflects: attractSummary.sawDeflect,
+        thermo: attractSummary.sawThermobaric,
+        vehMount: attractSummary.sawVehicleMount,
+        vehEject: attractSummary.sawVehicleEject,
+        heal: attractSummary.sawHeal
+      };
+
+      const stateScenarios = [
+        { key: 'mission1', seed: 1001, setup: () => api.loadMission(0, 'ah_keong') },
+        { key: 'mission2', seed: 1002, setup: () => api.loadMission(1, 'ah_keong') },
+        { key: 'mission3', seed: 1003, setup: () => api.loadMission(2, 'ah_keong') },
+        { key: 'mission4', seed: 1004, setup: () => api.loadMission(3, 'ah_keong') },
+        { key: 'mission5', seed: 1005, setup: () => api.loadMission(4, 'ah_keong') },
+        { key: 'endless_w1', seed: 1006, setup: () => api.startEndless(1) },
+        { key: 'endless_w5', seed: 1007, setup: () => api.startEndless(5) },
+        { key: 'boss_rush_1', seed: 1008, setup: () => api.startBossRush(0) }
+      ];
+
+      const stateHashes = {};
+      for (const sc of stateScenarios) {
+        stateHashes[sc.key] = runBaselineScenario(sc.seed, sc.setup);
+      }
+
+      const platforms = {};
+      for (let m = 0; m < 5; m++) {
+        resetIsolatedSave();
+        api.setSeed(2000 + m);
+        api.loadMission(m, 'ah_keong');
+        platforms[`mission${m + 1}`] = normalizePlatforms(G.platforms);
+      }
+
+      const endlessBiomes = [
+        { key: 'endless_georgetown', biome: 'georgetown', wave: 1 },
+        { key: 'endless_penang_hill', biome: 'penang_hill', wave: 4 },
+        { key: 'endless_bayan_lepas', biome: 'bayan_lepas', wave: 7 },
+        { key: 'endless_ferry_strait', biome: 'ferry_strait', wave: 10 },
+        { key: 'endless_balik_pulau', biome: 'balik_pulau', wave: 13 }
+      ];
+      for (const eb of endlessBiomes) {
+        resetIsolatedSave();
+        api.setSeed(2100 + eb.wave);
+        api.startEndless(eb.wave);
+        assert(
+          G.currentBiome === eb.biome,
+          `Expected endless wave ${eb.wave} biome ${eb.biome}, got ${G.currentBiome}`
+        );
+        platforms[eb.key] = normalizePlatforms(G.platforms);
+      }
+
+      for (let b = 0; b < 5; b++) {
+        resetIsolatedSave();
+        api.setSeed(2200 + b);
+        api.startBossRush(b);
+        platforms[`boss_rush_${b + 1}`] = normalizePlatforms(G.platforms);
+      }
+
+      const actualBaseline = { attract61s, stateHashes, platforms };
+
+      if (recordBaseline) {
+        fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
+        fs.writeFileSync(baselinePath, `${JSON.stringify(actualBaseline, null, 2)}\n`, 'utf8');
+      } else {
+        assert(
+          fs.existsSync(baselinePath),
+          `Missing simulation baseline file: ${baselinePath}. Run "node scripts/smoke-test.mjs --record-baseline" to generate it.`
+        );
+        const expectedBaseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+        const diffs = [];
+        collectBaselineDiffs(expectedBaseline, actualBaseline, 'baseline', diffs);
+        assert(
+          diffs.length === 0,
+          `Simulation baseline mismatch (${diffs.length} diff(s)):\n  - ${diffs.slice(0, 20).join('\n  - ')}`
+        );
+      }
+    } finally {
+      api.clearInputState();
+      if (globalThis.localStorage._store && savedStore !== null) {
+        globalThis.localStorage._store = savedStore;
+      } else if (savedStorageValue !== null) {
+        globalThis.localStorage.setItem(saveKey, savedStorageValue);
+      }
+      if (savedState.save) G.save = savedState.save;
+      G.difficultyIdx = savedState.difficultyIdx;
+      G.coopEnabled = savedState.coopEnabled;
+      G.selectedHeroIdx = savedState.selectedHeroIdx;
+      G.startStageIdx = savedState.startStageIdx;
+      G.mode = savedState.mode;
+      G.state = savedState.state;
+      G.attractMode = savedState.attractMode;
+      G.fxPreset = savedState.fxPreset;
+      G.showPerfHud = savedState.showPerfHud;
+      api.setSeed(savedState.seed);
+    }
   }
 
   console.log(
