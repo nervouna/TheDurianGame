@@ -231,6 +231,7 @@ export function checkBossPhaseTransition(e) {
     addChromaPulse(0.85);
     G.bannerText = '佐贡偷吃黑刺榴莲上火变异!! JELAK MUTATION!!';
     G.bannerTimer = 3.2;
+    G.bannerMaxTimer = 3.2;
     sfx.announce('DANGER! EMPEROR MUTATED!', 0.62, 1.05);
     spawnSNKExplosion(e.x, e.y, 5, 34, 1.2, 'thermobaric');
     spawnShockwave(e.x, e.y - 18, 165, 0.5, '#ff006e', 0.95);

@@ -204,6 +204,25 @@ const {
 const { applyBootQueryParams } = await import('../src/core/bridge.js');
 const { hasInputOverride } = await import('../src/core/input.js');
 const { getHeroPortraitMood, drawHUD } = await import('../src/ui.js');
+const {
+  HUD_WIDTH,
+  HUD_HEIGHT,
+  HUD_RECTS,
+  HUD_COVISIBILITY,
+  COMBO_POP_MAX_SCALE,
+  COMBO_POP_OFFSET_Y,
+  STAGE_BANNER_ENTRY_FLASH_SECONDS,
+  STAGE_BANNER_FLASH_COLOR,
+  STAGE_BANNER_STEADY_COLOR,
+  rectsIntersect,
+  isRectWithinCanvas,
+  getScaledComboRect,
+  getPerfPillRect,
+  getToastRect,
+  getAttractPressKeyBannerRect,
+  getLetterboxRects,
+  getStageBannerTextColor
+} = await import('../src/render/hud_layout.js');
 
 const api = globalThis.window.__DURIAN_GAME__;
 assert(api, 'Missing __DURIAN_GAME__ test bridge');
@@ -4267,6 +4286,192 @@ function createMockAudioContext(sampleRate = 44100) {
     } finally {
       globalThis.window.location = prevPerfLoc;
       G.showPerfHud = false;
+    }
+
+    // 22e. V21-2 HUD Layout Safe Zones, Pairwise Non-Intersection & Stage Banner Entry Flash
+    {
+      assert(
+        rectsIntersect({ x: 10, y: 10, w: 20, h: 20 }, { x: 25, y: 20, w: 10, h: 10 }) === true,
+        'Expected rectsIntersect to return true for overlapping rects'
+      );
+      assert(
+        rectsIntersect({ x: 10, y: 10, w: 20, h: 20 }, { x: 30, y: 10, w: 10, h: 20 }) === false,
+        'Expected rectsIntersect to return false for edge-touching rects'
+      );
+
+      const scaledCombo = getScaledComboRect(COMBO_POP_MAX_SCALE, -COMBO_POP_OFFSET_Y);
+      assert(
+        isRectWithinCanvas(scaledCombo, HUD_WIDTH, HUD_HEIGHT),
+        `Expected 1.14x comboBox to fit inside 0..${HUD_WIDTH}x0..${HUD_HEIGHT}, got ${JSON.stringify(scaledCombo)}`
+      );
+
+      for (const [name, rect] of Object.entries(HUD_RECTS)) {
+        assert(
+          isRectWithinCanvas(rect, HUD_WIDTH, HUD_HEIGHT),
+          `Expected HUD rect '${name}' to fit inside 0..${HUD_WIDTH}x0..${HUD_HEIGHT}, got ${JSON.stringify(rect)}`
+        );
+      }
+
+      const perfLabels = [
+        '0 FPS | 2D | FULL',
+        '60 FPS | WGL2 | FULL',
+        '144 FPS | WGL2 | CLEAN',
+        '9999 FPS | WGL2 | CLEAN'
+      ];
+      for (const label of perfLabels) {
+        for (const bossBarActive of [false, true]) {
+          const pillRect = getPerfPillRect({ label, bossBarActive });
+          assert(
+            isRectWithinCanvas(pillRect, HUD_WIDTH, HUD_HEIGHT),
+            `Expected perfPill('${label}', boss=${bossBarActive}) inside canvas, got ${JSON.stringify(pillRect)}`
+          );
+        }
+      }
+      assert(
+        isRectWithinCanvas(getToastRect('FX: FULL'), HUD_WIDTH, HUD_HEIGHT) &&
+          isRectWithinCanvas(getToastRect('FIRST BLOOD'), HUD_WIDTH, HUD_HEIGHT) &&
+          isRectWithinCanvas(getAttractPressKeyBannerRect(false), HUD_WIDTH, HUD_HEIGHT) &&
+          isRectWithinCanvas(getAttractPressKeyBannerRect(true), HUD_WIDTH, HUD_HEIGHT) &&
+          isRectWithinCanvas(getLetterboxRects(1).top, HUD_WIDTH, HUD_HEIGHT) &&
+          isRectWithinCanvas(getLetterboxRects(1).bottom, HUD_WIDTH, HUD_HEIGHT),
+        'Expected all dynamic HUD rect variants to fit inside canvas bounds'
+      );
+
+      assert(HUD_COVISIBILITY.length > 0, 'Expected non-empty HUD_COVISIBILITY table');
+      for (const [keyA, keyB] of HUD_COVISIBILITY) {
+        const variantsA =
+          keyA === 'comboBox'
+            ? [HUD_RECTS.comboBox, scaledCombo]
+            : keyA === 'perfPill' || keyA === 'perfPillBoss'
+            ? perfLabels.map((label) => getPerfPillRect({ label, bossBarActive: keyA === 'perfPillBoss' }))
+            : [HUD_RECTS[keyA]];
+        const variantsB =
+          keyB === 'comboBox'
+            ? [HUD_RECTS.comboBox, scaledCombo]
+            : keyB === 'perfPill' || keyB === 'perfPillBoss'
+            ? perfLabels.map((label) => getPerfPillRect({ label, bossBarActive: keyB === 'perfPillBoss' }))
+            : [HUD_RECTS[keyB]];
+        assert(variantsA[0] && variantsB[0], `Unknown HUD_COVISIBILITY key in [${keyA}, ${keyB}]`);
+        for (const rectA of variantsA) {
+          for (const rectB of variantsB) {
+            assert(
+              !rectsIntersect(rectA, rectB),
+              `HUD overlap detected between ${keyA} (${JSON.stringify(rectA)}) and ${keyB} (${JSON.stringify(rectB)})`
+            );
+          }
+        }
+      }
+
+      // Render check: stage banner + max-pop combo + attract + boss bar + toast + perf pill
+      const makeColorSpyCtx = () => {
+        const texts = [];
+        const base = makeMockCanvas(1024, 576).getContext('2d');
+        return {
+          texts,
+          ctx: {
+            ...base,
+            canvas: { width: 1024, height: 576 },
+            fillText(txt, x, y) {
+              texts.push({ txt: String(txt), x, y, fill: this.fillStyle });
+            }
+          }
+        };
+      };
+
+      const entrySamples = [3.2, 3.1, 3.0, 2.9, 2.8];
+      const entryColors = new Set();
+      for (let i = 0; i < entrySamples.length; i++) {
+        const spy = makeColorSpyCtx();
+        drawHUD(spy.ctx, {
+          ...baseGs(),
+          hero: baseHero(),
+          time: 1.0 + i * 0.1,
+          combo: 45,
+          comboTimer: 3.1,
+          comboPop: 1.0,
+          attractMode: true,
+          bossRef: { hp: 320, maxHp: 1000, parts: [{ broken: false }] },
+          bossTitle: 'TEST OVERLORD',
+          bannerText: '乔治市壁画街 · GEORGE TOWN HERITAGE',
+          bannerTimer: entrySamples[i],
+          bannerMaxTimer: 3.2,
+          toastText: 'FIRST BLOOD',
+          toastTimer: 2.0
+        });
+        const bannerEntry = spy.texts.find((t) => t.txt.includes('GEORGE TOWN HERITAGE'));
+        assert(bannerEntry, 'Expected stage banner text during entry flash');
+        assert(
+          bannerEntry.y >= HUD_RECTS.stageBanner.y &&
+            bannerEntry.y <= HUD_RECTS.stageBanner.y + HUD_RECTS.stageBanner.h,
+          `Expected stage banner text inside safe stageBanner rect, got y=${bannerEntry.y}`
+        );
+        entryColors.add(bannerEntry.fill);
+      }
+      assert(
+        entryColors.has(STAGE_BANNER_FLASH_COLOR) && entryColors.has(STAGE_BANNER_STEADY_COLOR),
+        `Expected stage banner to flash between ${STAGE_BANNER_FLASH_COLOR} and ${STAGE_BANNER_STEADY_COLOR} on entry, saw ${JSON.stringify([...entryColors])}`
+      );
+
+      for (const steadyTimer of [2.7, 2.2, 1.5, 0.8, 0.1]) {
+        for (const tClock of [0.0, 0.05, 0.1, 0.15, 0.25]) {
+          const spy = makeColorSpyCtx();
+          drawHUD(spy.ctx, {
+            ...baseGs(),
+            hero: baseHero(),
+            time: tClock,
+            bannerText: '乔治市壁画街 · GEORGE TOWN HERITAGE',
+            bannerTimer: steadyTimer,
+            bannerMaxTimer: 3.2
+          });
+          const bannerEntry = spy.texts.find((t) => t.txt.includes('GEORGE TOWN HERITAGE'));
+          assert(
+            bannerEntry && bannerEntry.fill === STAGE_BANNER_STEADY_COLOR,
+            `Expected steady ${STAGE_BANNER_STEADY_COLOR} after ${STAGE_BANNER_ENTRY_FLASH_SECONDS}s entry window (timer=${steadyTimer}, time=${tClock}), got ${bannerEntry?.fill}`
+          );
+        }
+      }
+
+      assert(
+        getStageBannerTextColor(3.0) === STAGE_BANNER_FLASH_COLOR &&
+          getStageBannerTextColor(1.5) === STAGE_BANNER_STEADY_COLOR,
+        'Expected getStageBannerTextColor fallback when bannerMaxTimer is omitted'
+      );
+
+      // Live Mission 1 banner flash -> settle integration check
+      api.setSeed(2026);
+      api.loadMission(0, 'ah_keong');
+      assert(
+        G.bannerTimer === 3.2 && G.bannerMaxTimer === 3.2,
+        `Expected Mission 1 to set bannerTimer=3.2 and bannerMaxTimer=3.2, got ${G.bannerTimer}/${G.bannerMaxTimer}`
+      );
+      api.stepFrames(1);
+      assert(
+        G.bannerText.includes('GEORGE TOWN HERITAGE') && G.bannerMaxTimer === 3.0,
+        `Expected Wave 1 banner to set bannerMaxTimer=3.0, got ${G.bannerText} (${G.bannerMaxTimer})`
+      );
+      const liveEntryColors = new Set();
+      for (let f = 0; f < 24; f++) {
+        const spy = makeColorSpyCtx();
+        renderUI(spy.ctx, 1024, 576);
+        const bannerEntry = spy.texts.find((t) => t.txt === G.bannerText);
+        if (bannerEntry) liveEntryColors.add(bannerEntry.fill);
+        api.stepFrames(1);
+      }
+      assert(
+        liveEntryColors.has(STAGE_BANNER_FLASH_COLOR) && liveEntryColors.has(STAGE_BANNER_STEADY_COLOR),
+        `Expected live stage banner to flash on entry, saw ${JSON.stringify([...liveEntryColors])}`
+      );
+      api.stepFrames(10);
+      for (let f = 0; f < 15; f++) {
+        const spy = makeColorSpyCtx();
+        renderUI(spy.ctx, 1024, 576);
+        const bannerEntry = spy.texts.find((t) => t.txt === G.bannerText);
+        assert(
+          bannerEntry && bannerEntry.fill === STAGE_BANNER_STEADY_COLOR,
+          `Expected live stage banner to hold steady ${STAGE_BANNER_STEADY_COLOR} after entry, got ${bannerEntry?.fill}`
+        );
+        api.stepFrames(1);
+      }
     }
   }
 
