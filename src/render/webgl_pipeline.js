@@ -210,9 +210,29 @@ vec3 applyWaterReflection(vec2 sampleUv, vec3 sceneRgb, vec3 centerRgb) {
   vec3 tintedReflect = reflected * vec3(0.56, 0.82, 0.96) + deepWaterTint * 0.20;
   float reflectStrength = (1.0 - smoothstep(0.06, 0.96, depth)) * 0.58;
 
-  float glintPhase = sampleUv.x * 56.0 + uCamX * 0.109375 + uTime * 3.2 + sin(waveRow * 0.85 - uTime * 4.0) * 1.6;
-  float glint = smoothstep(0.90, 0.99, sin(glintPhase)) * (1.0 - depth * 0.72);
-  vec3 glintColor = uAtmoMode == 0 ? vec3(1.0, 0.80, 0.42) : vec3(0.54, 0.90, 1.0);
+  float pixelX = floor(sampleUv.x * 512.0 + uCamX);
+  float cellX = floor(pixelX * 0.125);
+  float rowId = floor(waveRow);
+  float h1 = fract(sin(dot(vec2(cellX, rowId), vec2(127.1, 311.7))) * 43758.5453);
+  float h2 = fract(sin(dot(vec2(cellX + 19.0, rowId * 2.3), vec2(269.5, 183.3))) * 43758.5453);
+  float bandGate = step(0.62, fract(sin(rowId * 17.3 + 4.1) * 9137.5));
+  float cellGate = step(0.45, h1);
+  float twinkleWave = 0.5 + 0.5 * sin(uTime * (2.0 + h2 * 3.2) + h1 * 6.2831853 + sampleUv.x * 7.0);
+  float twinkle = pow(twinkleWave, 4.0) * bandGate * cellGate;
+  float glint = smoothstep(0.35, 0.95, twinkle) * (1.0 - depth * 0.70);
+
+  float sunsetCol = 0.0;
+  if (uAtmoMode == 0) {
+    float bgScroll = mod(uCamX * 0.42, 1024.0);
+    float tileX = mod(sampleUv.x * 512.0 + bgScroll, 1024.0);
+    float d1 = abs(tileX - 435.0);
+    float d2 = abs(tileX - 589.0);
+    float sunDist = min(min(d1, d2), 1024.0 - max(d1, d2));
+    sunsetCol = 1.0 - smoothstep(14.0, 56.0, sunDist);
+  }
+  vec3 coolGlint = vec3(0.72, 0.94, 1.0);
+  vec3 warmGlint = vec3(1.0, 0.78, 0.48);
+  vec3 glintColor = mix(coolGlint, warmGlint, sunsetCol * 0.85);
 
   vec3 waterOut = mix(sceneRgb, tintedReflect, reflectStrength) + glintColor * (glint * 0.22);
   return clamp(waterOut, 0.0, 1.0);

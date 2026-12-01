@@ -628,19 +628,43 @@ export function ensureEnvBaked(width, height) {
   return envCache;
 }
 
+export function computeJettyBackdropBlend(camX, viewW = 512) {
+  const cx = Number.isFinite(camX) ? camX : 0;
+  const vw = Number.isFinite(viewW) && viewW > 0 ? viewW : 512;
+  const viewCenterX = cx + vw * 0.5;
+  const raw = (viewCenterX - (TRANSITION_WORLD_X - 100)) / 200;
+  const t = Math.max(0, Math.min(1, raw));
+  return t * t * (3 - 2 * t);
+}
+
+function drawSeamlessHdBackdrop(ctx, hdBg, camX, W, H) {
+  const srcH = hdBg.height || 576;
+  const singleW = (hdBg.width || 2048) >> 1;
+  const loopLogicalW = W * 2;
+  const scroll = ((camX * 0.42) % loopLogicalW + loopLogicalW) % loopLogicalW;
+
+  const firstX = -scroll;
+  for (let ox = firstX; ox < W; ox += loopLogicalW) {
+    ctx.drawImage(hdBg, 0, 0, singleW * 2, srcH, ox, 0, loopLogicalW, H);
+  }
+}
+
 export function renderPenangParallax(ctx, camX, W, H, groundY, time, biome = 'georgetown') {
   // Prefer Generated 32-Bit HD Seamless Penang Parallax Painting when loaded!
   const hdBg = hdAssets.bgs[biome];
   if (hdBg) {
-    const srcH = hdBg.height || 576;
-    const singleW = (hdBg.width || 2048) >> 1; // 1024px per half of 2048px mirror-loop
-    const loopLogicalW = W * 2; // 1024 logical units per full mirror cycle
-    const scroll = ((camX * 0.42) % loopLogicalW + loopLogicalW) % loopLogicalW;
+    const jettyBg = biome === 'georgetown' ? hdAssets.bgs.chewjetty : null;
+    const blend = jettyBg ? computeJettyBackdropBlend(camX, W) : 0;
 
-    // Draw looping HD pixel-art backdrop across screen
-    const firstX = -scroll;
-    for (let ox = firstX; ox < W; ox += loopLogicalW) {
-      ctx.drawImage(hdBg, 0, 0, singleW * 2, srcH, ox, 0, loopLogicalW, H);
+    if (blend <= 0.001) {
+      drawSeamlessHdBackdrop(ctx, hdBg, camX, W, H);
+    } else if (blend >= 0.999) {
+      drawSeamlessHdBackdrop(ctx, jettyBg, camX, W, H);
+    } else {
+      drawSeamlessHdBackdrop(ctx, hdBg, camX, W, H);
+      ctx.globalAlpha = blend;
+      drawSeamlessHdBackdrop(ctx, jettyBg, camX, W, H);
+      ctx.globalAlpha = 1;
     }
 
     // CRITICAL READABILITY LAYER:
@@ -1154,21 +1178,184 @@ export function renderStagePlatforms(ctx, platforms, camX, biome, time) {
   ctx.restore();
 }
 
+const COOL_WATER_GLINTS = ['#90e0ef', '#caf0f8', '#e0fbfc', '#ffffff'];
+const WARM_SUNSET_GLINTS = ['#f4a261', '#ffd166', '#fde68a'];
+
+function hashWaterCell(n) {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+function getSunsetColumnWeight(screenX, camX, viewW = 512) {
+  const loopLogicalW = viewW * 2;
+  const scroll = ((camX * 0.42) % loopLogicalW + loopLogicalW) % loopLogicalW;
+  const tileX = ((screenX + scroll) % loopLogicalW + loopLogicalW) % loopLogicalW;
+  const sunTileX = 435;
+  const mirrorTileX = loopLogicalW - sunTileX;
+  const d1 = Math.abs(tileX - sunTileX);
+  const d2 = Math.abs(tileX - mirrorTileX);
+  const dist = Math.min(d1, d2, loopLogicalW - d1, loopLogicalW - d2);
+  const halfWidth = 55;
+  if (dist >= halfWidth) return 0;
+  const t = 1 - dist / halfWidth;
+  return t * t * (3 - 2 * t);
+}
+
+export function renderWaterGlints(ctx, seaStart, seaEnd, groundY, H, camX, time, biome = 'georgetown') {
+  const startX = Math.round(seaStart);
+  const endX = Math.round(seaEnd);
+  if (startX >= endX) return;
+
+  const waterTop = groundY + 10;
+  const waterBot = H - 4;
+  const waterSpan = Math.max(4, waterBot - waterTop);
+  const cellW = 13;
+  const worldStart = camX + startX;
+  const worldEnd = camX + endX;
+  const firstCell = Math.floor(worldStart / cellW) - 1;
+  const lastCell = Math.ceil(worldEnd / cellW) + 1;
+
+  for (let cell = firstCell; cell <= lastCell; cell++) {
+    for (let slot = 0; slot < 2; slot++) {
+      const seed = cell * 31 + slot * 137;
+      if (hashWaterCell(seed + 1) < 0.30) continue;
+
+      const worldX = cell * cellW + hashWaterCell(seed + 2) * (cellW - 2);
+      const depthT = hashWaterCell(seed + 3);
+      const wy = Math.round(waterTop + depthT * waterSpan);
+      const driftSpeed = 1.1 + hashWaterCell(seed + 4) * 1.5;
+      const driftPhase = hashWaterCell(seed + 5) * Math.PI * 2;
+      const drift = Math.sin(time * driftSpeed + driftPhase) * 2.5;
+
+      const rawWidth = 2 + Math.floor(hashWaterCell(seed + 6) * 8);
+      const sx = Math.round(worldX + drift - camX);
+      const drawX = Math.max(startX, sx);
+      const drawEnd = Math.min(endX, sx + rawWidth);
+      const drawW = drawEnd - drawX;
+      if (drawW <= 0) continue;
+
+      const twinkleSpeed = 1.8 + hashWaterCell(seed + 7) * 2.9;
+      const twinklePhase = hashWaterCell(seed + 8) * Math.PI * 2;
+      const twinkle = Math.pow(0.5 + 0.5 * Math.sin(time * twinkleSpeed + twinklePhase), 3);
+      if (twinkle < 0.08) continue;
+
+      const sunsetWeight =
+        biome === 'georgetown' ? getSunsetColumnWeight(drawX + drawW * 0.5, camX, 512) : 0;
+      const isWarmSunset = sunsetWeight > 0.12 && hashWaterCell(seed + 9) < sunsetWeight * 0.9;
+      const palette = isWarmSunset ? WARM_SUNSET_GLINTS : COOL_WATER_GLINTS;
+      const color = palette[Math.floor(hashWaterCell(seed + 10) * palette.length) % palette.length];
+      const finalW = isWarmSunset
+        ? Math.max(2, Math.min(drawW, 2 + Math.floor(hashWaterCell(seed + 11) * 5)))
+        : drawW;
+      const glintH = twinkle > 0.84 && hashWaterCell(seed + 12) > 0.72 ? 2 : 1;
+
+      ctx.globalAlpha = Math.min(1, 0.22 + twinkle * 0.78);
+      px(ctx, drawX, wy, finalW, glintH, color);
+    }
+  }
+
+  ctx.globalAlpha = 1;
+}
+
+function drawJettyQuayBulkhead(ctx, seamX, groundY, H, W) {
+  if (seamX + 10 < 0 || seamX - 10 > W) return;
+  const wallX = seamX - 8;
+  const wallW = 14;
+  const wallH = Math.max(8, H - groundY);
+
+  px(ctx, wallX, groundY, wallW, wallH, '#140f1d');
+  for (let row = 0, by = groundY + 8; by < H; by += 7, row++) {
+    const blockH = Math.min(6, H - by);
+    const shift = (row % 2) * 3;
+    px(ctx, wallX + 1, by, wallW - 2, blockH, row % 2 === 0 ? '#5c6470' : '#495057');
+    px(ctx, wallX + 1, by, wallW - 2, 1, '#8d99ae');
+    px(ctx, wallX + 2 + shift, by + 1, 1, Math.max(1, blockH - 1), '#2b303a');
+  }
+
+  const mossY = groundY + 26;
+  if (mossY < H) {
+    px(ctx, wallX + 1, mossY, wallW - 2, H - mossY, '#2d6a4f');
+    px(ctx, wallX + 1, mossY, wallW - 2, 2, '#40916c');
+  }
+
+  px(ctx, wallX, groundY, wallW + 1, 8, '#140f1d');
+  px(ctx, wallX + 1, groundY + 1, wallW - 1, 6, '#6b4628');
+  px(ctx, wallX + 1, groundY + 1, wallW - 1, 2, '#a47148');
+  px(ctx, wallX + 1, groundY + 6, wallW - 1, 1, '#432818');
+  px(ctx, wallX + 3, groundY + 3, 2, 2, '#adb5bd');
+  px(ctx, wallX + 9, groundY + 3, 2, 2, '#adb5bd');
+}
+
+function drawJettyEntranceGateFallback(ctx, gateX, groundY, time) {
+  const drawW = 72;
+  const drawH = 71;
+  const drawY = groundY + 1 - drawH;
+
+  px(ctx, gateX + 9, drawY + 15, 9, drawH - 15, '#140f1d');
+  px(ctx, gateX + 10, drawY + 16, 7, drawH - 16, '#6b4628');
+  px(ctx, gateX + 11, drawY + 16, 2, drawH - 16, '#8a5f38');
+
+  px(ctx, gateX + 44, drawY + 15, 9, drawH - 15, '#140f1d');
+  px(ctx, gateX + 45, drawY + 16, 7, drawH - 16, '#6b4628');
+  px(ctx, gateX + 46, drawY + 16, 2, drawH - 16, '#8a5f38');
+
+  px(ctx, gateX + 6, drawY + 16, 50, 7, '#140f1d');
+  px(ctx, gateX + 7, drawY + 17, 48, 5, '#582f0e');
+  px(ctx, gateX + 20, drawY + 12, 22, 12, '#140f1d');
+  px(ctx, gateX + 21, drawY + 13, 20, 10, '#432818');
+  px(ctx, gateX + 22, drawY + 14, 18, 1, '#ffd166');
+  px(ctx, gateX + 22, drawY + 21, 18, 1, '#ffd166');
+
+  px(ctx, gateX + 2, drawY + 7, 58, 9, '#140f1d');
+  px(ctx, gateX + 5, drawY + 4, 52, 5, '#140f1d');
+  px(ctx, gateX + 4, drawY + 8, 54, 6, '#9e3a2b');
+  px(ctx, gateX + 6, drawY + 5, 50, 4, '#c85a3b');
+  px(ctx, gateX + 8, drawY + 4, 46, 2, '#f4a261');
+
+  const sway = Math.round(Math.sin(time * 2.8) * 1);
+  for (const lx of [gateX + 7 + sway, gateX + 52 + sway]) {
+    px(ctx, lx, drawY + 17, 5, 7, '#140f1d');
+    px(ctx, lx + 1, drawY + 18, 3, 5, '#d62828');
+    px(ctx, lx + 2, drawY + 19, 1, 3, '#ffd166');
+  }
+
+  px(ctx, gateX + 51, groundY - 17, 21, 18, '#140f1d');
+  px(ctx, gateX + 52, groundY - 14, 19, 3, '#8a5f38');
+  px(ctx, gateX + 52, groundY - 8, 19, 3, '#6b4628');
+  px(ctx, gateX + 59, groundY - 16, 4, 17, '#8a5f38');
+  px(ctx, gateX + 67, groundY - 16, 4, 17, '#6b4628');
+}
+
+function drawJettyEntranceGate(ctx, seamX, groundY, W, time) {
+  const gateX = seamX - 20;
+  if (gateX + 76 < 0 || gateX - 4 > W) return;
+
+  const gateSpr = hdAssets.sprites.prop_jetty_gate?.normal;
+  if (gateSpr && gateSpr.width > 0 && gateSpr.height > 0) {
+    const drawW = Math.round(gateSpr.width * 0.5);
+    const drawH = Math.round(gateSpr.height * 0.5);
+    const drawY = groundY + 1 - drawH;
+    ctx.drawImage(gateSpr, 0, 0, gateSpr.width, gateSpr.height, gateX, drawY, drawW, drawH);
+    return;
+  }
+
+  drawJettyEntranceGateFallback(ctx, gateX, groundY, time);
+}
+
 export function renderPenangGroundAndForeground(ctx, camX, W, H, groundY, time, biome = 'georgetown') {
   const env = ensureEnvBaked(W, H);
   const transitionWorldX = TRANSITION_WORLD_X;
+  const seamX = Math.round(transitionWorldX - camX);
 
   // Animated sea water for Chew Jetty (georgetown late) & Ferry Strait (entire stage!)
   if (biome === 'georgetown' || biome === 'ferry_strait') {
-    const seaStart = biome === 'ferry_strait' ? 0 : Math.max(0, Math.round(transitionWorldX - camX));
-    const seaEnd = biome === 'ferry_strait' ? Math.min(W, Math.round(transitionWorldX - camX + 600)) : W;
+    const seaStart = biome === 'ferry_strait' ? 0 : Math.max(0, seamX);
+    const seaEnd = biome === 'ferry_strait' ? Math.min(W, seamX + 600) : W;
     if (seaStart < seaEnd) {
       ditherBand(ctx, seaStart, groundY + 6, seaEnd - seaStart, H - groundY - 6, '#1b4965', '#0d1b2a');
-      for (let wx = seaStart; wx < seaEnd; wx += 18) {
-        const shimmer = Math.sin(time * 4.5 + wx * 0.15) * 4;
-        px(ctx, wx + shimmer, groundY + 14 + (wx % 3) * 8, 10, 2, '#62b6cb');
-        px(ctx, wx - shimmer, groundY + 20 + (wx % 2) * 12, 6, 1, '#ffd166');
-      }
+      renderWaterGlints(ctx, seaStart, seaEnd, groundY, H, camX, time, biome);
     }
   }
 
@@ -1178,12 +1365,17 @@ export function renderPenangGroundAndForeground(ctx, camX, W, H, groundY, time, 
     const sx = Math.round(worldX - camX);
 
     if (biome === 'georgetown') {
-      if (worldX < transitionWorldX) {
+      if (worldX + 32 <= transitionWorldX) {
         ctx.drawImage(env.ground.street, sx, groundY);
         if (t % 2 === 0) {
           px(ctx, sx + 4, groundY + 26, 18, 3, '#e9c46a');
           px(ctx, sx + 4, groundY + 28, 18, 1, '#b5892e');
         }
+      } else if (worldX < transitionWorldX) {
+        const streetW = Math.max(1, Math.min(31, seamX - sx));
+        const jettyW = 32 - streetW;
+        ctx.drawImage(env.ground.street, 0, 0, streetW, 64, sx, groundY, streetW, 64);
+        ctx.drawImage(env.ground.jetty, 0, 0, jettyW, 64, sx + streetW, groundY, jettyW, 64);
       } else {
         if (t % 2 === 0) {
           px(ctx, sx + 10, groundY + 8, 9, H - groundY, '#3b2110');
@@ -1211,6 +1403,10 @@ export function renderPenangGroundAndForeground(ctx, camX, W, H, groundY, time, 
     }
   }
 
+  if (biome === 'georgetown') {
+    drawJettyQuayBulkhead(ctx, seamX, groundY, H, W);
+  }
+
   // Crisp 2px High-Contrast Curb / Horizon Line at groundY so feet & floor are unmistakable!
   ctx.fillStyle = '#0e0918';
   ctx.fillRect(0, groundY - 2, W, 2);
@@ -1221,6 +1417,10 @@ export function renderPenangGroundAndForeground(ctx, camX, W, H, groundY, time, 
       ? '#a3e635'
       : '#ffd166';
   ctx.fillRect(0, groundY, W, 1);
+
+  if (biome === 'georgetown') {
+    drawJettyEntranceGate(ctx, seamX, groundY, W, time);
+  }
 
   // Foreground 1.25x Parallax Atmosphere!
   if (biome === 'bayan_lepas' || biome === 'ferry_strait') {

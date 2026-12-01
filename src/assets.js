@@ -2,15 +2,16 @@
 // Loads generated SNK/CPS2 style backgrounds & matted sprites, pre-baking hit-flash,
 // bio-poison, and 6-variety Durian color variants once at startup for locked 60 FPS!
 
-const BG_MANIFEST = {
+export const BG_MANIFEST = {
   georgetown: './assets/bg/bg_georgetown.jpg',
+  chewjetty: './assets/bg/bg_chewjetty.jpg',
   penang_hill: './assets/bg/bg_kekloksi.jpg',
   bayan_lepas: './assets/bg/bg_bayanlepas.jpg',
   ferry_strait: './assets/bg/bg_ferrystrait.jpg',
   balik_pulau: './assets/bg/bg_balikpulau.jpg'
 };
 
-const SPRITE_MANIFEST = {
+export const SPRITE_MANIFEST = {
   hero_ah_keong: './assets/sprites/hero_ah_keong.png',
   hero_mei_ling: './assets/sprites/hero_mei_ling.png',
   hero_anand: './assets/sprites/hero_anand.png',
@@ -21,6 +22,7 @@ const SPRITE_MANIFEST = {
   prop_hawker_cart: './assets/sprites/prop_hawker_cart.png',
   prop_trishaw_decor: './assets/sprites/prop_trishaw_decor.png',
   prop_durian_tree: './assets/sprites/prop_durian_tree.png',
+  prop_jetty_gate: './assets/sprites/prop_jetty_gate.png',
   enemy_mars_grunt: './assets/sprites/enemy_mars_grunt.png',
   enemy_ufo: './assets/sprites/enemy_ufo.png',
   enemy_crab_mech: './assets/sprites/enemy_crab_mech.png',
