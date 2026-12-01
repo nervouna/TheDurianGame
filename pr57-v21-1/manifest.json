@@ -1,0 +1,159 @@
+{
+  "url": "http://127.0.0.1:56880/index.html",
+  "seed": 1337,
+  "attractSeed": 6102,
+  "bootInfo": {
+    "renderInfo": {
+      "backend": "webgl2",
+      "preset": "FULL",
+      "width": 1024,
+      "height": 576,
+      "webglAvailable": true,
+      "lastLightCount": 0,
+      "lastShockwaveCount": 0,
+      "lastChromaPulse": 0,
+      "waterRegion": {
+        "seaStartUV": 0,
+        "seaEndUV": 0,
+        "waterTopUV": 0.8402777777777778,
+        "waterActive": 0,
+        "active": false
+      }
+    },
+    "assetsLoaded": 28,
+    "assetsTotal": 28,
+    "showPerfHud": false
+  },
+  "captures": {
+    "title": {
+      "file": "title.png",
+      "bytes": 496275,
+      "state": "title",
+      "biome": "georgetown",
+      "score": 0,
+      "combo": 0
+    },
+    "mission1_step120": {
+      "file": "mission1_step120.png",
+      "bytes": 928085,
+      "state": "playing",
+      "biome": "georgetown",
+      "score": 0,
+      "combo": 0
+    },
+    "jetty_step60": {
+      "file": "jetty_step60.png",
+      "bytes": 988590,
+      "state": "playing",
+      "biome": "georgetown",
+      "score": 0,
+      "combo": 0
+    },
+    "mission2_step120": {
+      "file": "mission2_step120.png",
+      "bytes": 835469,
+      "state": "playing",
+      "biome": "penang_hill",
+      "score": 0,
+      "combo": 0
+    },
+    "mission3_step120": {
+      "file": "mission3_step120.png",
+      "bytes": 875822,
+      "state": "playing",
+      "biome": "bayan_lepas",
+      "score": 0,
+      "combo": 0
+    },
+    "mission4_step120": {
+      "file": "mission4_step120.png",
+      "bytes": 893846,
+      "state": "playing",
+      "biome": "ferry_strait",
+      "score": 0,
+      "combo": 0
+    },
+    "mission5_step120": {
+      "file": "mission5_step120.png",
+      "bytes": 893241,
+      "state": "playing",
+      "biome": "balik_pulau",
+      "score": 0,
+      "combo": 0
+    },
+    "boss1_step240": {
+      "file": "boss1_step240.png",
+      "bytes": 1050389,
+      "state": "playing",
+      "biome": "georgetown",
+      "score": 0,
+      "combo": 0
+    },
+    "boss5_step240": {
+      "file": "boss5_step240.png",
+      "bytes": 958066,
+      "state": "playing",
+      "biome": "balik_pulau",
+      "score": 0,
+      "combo": 0
+    },
+    "shop": {
+      "file": "shop.png",
+      "bytes": 364051,
+      "state": "shop",
+      "biome": "balik_pulau",
+      "score": 0,
+      "combo": 0
+    },
+    "attract_2.5s": {
+      "file": "attract_2.5s.png",
+      "bytes": 999557,
+      "frame": 150,
+      "score": 1760,
+      "combo": 6,
+      "heroX": 405
+    },
+    "attract_5.0s": {
+      "file": "attract_5.0s.png",
+      "bytes": 1039941,
+      "frame": 300,
+      "score": 3110,
+      "combo": 13,
+      "heroX": 591
+    },
+    "attract_7.5s": {
+      "file": "attract_7.5s.png",
+      "bytes": 979320,
+      "frame": 450,
+      "score": 4310,
+      "combo": 13,
+      "heroX": 852
+    },
+    "attract_10.0s": {
+      "file": "attract_10.0s.png",
+      "bytes": 975882,
+      "frame": 600,
+      "score": 5160,
+      "combo": 22,
+      "heroX": 979
+    },
+    "attract_12.5s": {
+      "file": "attract_12.5s.png",
+      "bytes": 989636,
+      "frame": 750,
+      "score": 7585,
+      "combo": 27,
+      "heroX": 1369
+    },
+    "attract_15.0s": {
+      "file": "attract_15.0s.png",
+      "bytes": 976153,
+      "frame": 900,
+      "score": 8955,
+      "combo": 33,
+      "heroX": 1422
+    }
+  },
+  "luminance": null,
+  "consoleErrors": []
+}
