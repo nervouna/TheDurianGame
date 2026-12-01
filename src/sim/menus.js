@@ -1,4 +1,4 @@
-import { G, clearStageArrays, resetRunClock, triggerAchievement, rng } from '../core/state.js';
+import { G, clearStageArrays, resetRunClock, triggerAchievement, rng, toggleReduceFlashing } from '../core/state.js';
 import { wasJustPressed, getMouseState, hasActiveInput } from '../core/input.js';
 import {
   GROUND_Y,
@@ -496,18 +496,22 @@ export function handleMenus(dt) {
       G.state = 'playing';
       return;
     }
+    const pauseItemCount = 5;
     if (up) {
-      G.pauseIndex = (G.pauseIndex + 3) % 4;
+      G.pauseIndex = (G.pauseIndex + pauseItemCount - 1) % pauseItemCount;
       sfx.menuMove();
     } else if (down) {
-      G.pauseIndex = (G.pauseIndex + 1) % 4;
+      G.pauseIndex = (G.pauseIndex + 1) % pauseItemCount;
       sfx.menuMove();
     }
     if (confirm) {
       if (G.pauseIndex === 0) G.state = 'playing';
       else if (G.pauseIndex === 1) sfx.toggleMute();
-      else if (G.pauseIndex === 2) restartCurrentStage();
-      else if (G.pauseIndex === 3) initTitlePreview();
+      else if (G.pauseIndex === 2) {
+        toggleReduceFlashing();
+        sfx.menuMove();
+      } else if (G.pauseIndex === 3) restartCurrentStage();
+      else if (G.pauseIndex === 4) initTitlePreview();
     }
   } else if (G.state === 'victory') {
     if (confirm || back) {

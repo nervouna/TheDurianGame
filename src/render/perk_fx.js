@@ -154,6 +154,7 @@ function drawOrbitals(ctx, time) {
 
 function drawParryBeams(ctx, time) {
   if (!Array.isArray(G.parryBeams) || G.parryBeams.length === 0) return;
+  const flashScale = G.reduceFlashing ? 0.5 : 1;
   for (const beam of G.parryBeams) {
     const maxL = Math.max(0.01, beam.maxLife || 0.36);
     const alpha = clamp(beam.life / maxL, 0, 1);
@@ -165,7 +166,7 @@ function drawParryBeams(ctx, time) {
     const coreH = Math.max(2, Math.round(5 * alpha));
 
     ctx.save();
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = alpha * flashScale;
     pxRect(ctx, leftX, by - (outerH >> 1), beamW, outerH, 'rgba(56, 189, 248, 0.42)');
     pxRect(ctx, leftX, by - (midH >> 1), beamW, midH, '#ffd166');
     pxRect(ctx, leftX, by - (coreH >> 1), beamW, coreH, '#ffffff');
@@ -186,6 +187,7 @@ function drawParryBeams(ctx, time) {
 
 function drawNukeMushroomFlashes(ctx) {
   if (!Array.isArray(G.shockwaves)) return;
+  const flashScale = G.reduceFlashing ? 0.5 : 1;
   for (const sw of G.shockwaves) {
     if (!sw.nuke || sw.life <= 0) continue;
     const maxL = Math.max(0.01, sw.maxLife || 0.56);
@@ -194,7 +196,7 @@ function drawNukeMushroomFlashes(ctx) {
     const ny = Math.round(sw.y);
 
     ctx.save();
-    ctx.globalAlpha = alpha * 0.55;
+    ctx.globalAlpha = alpha * 0.55 * flashScale;
     pxRect(ctx, nx - 18, ny - 92, 36, 92, '#ffbe0b');
     pxRect(ctx, nx - 10, ny - 88, 20, 88, '#ffffff');
     ctx.fillStyle = '#f72585';

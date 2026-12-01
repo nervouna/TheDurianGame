@@ -269,17 +269,31 @@ export function collectFrameLights(state = G) {
 
   const camX = finiteOr(state.camX, 0);
   const time = finiteOr(state.time, 0);
+  const flashScale = state.reduceFlashing ? 0.5 : 1.0;
   const biome = typeof state.currentBiome === 'string' ? state.currentBiome : 'georgetown';
   const candidates = [];
 
   if (Array.isArray(state.explosions)) {
+    const explosionCenters = [];
     for (const ex of state.explosions) {
       if (!ex || finiteOr(ex.delay, 0) > 0) continue;
+      const exX = finiteOr(ex.x, NaN);
+      const exY = finiteOr(ex.y, NaN);
+      if (!Number.isFinite(exX) || !Number.isFinite(exY)) continue;
+      let nearby = 0;
+      for (const prev of explosionCenters) {
+        if (Math.hypot(exX - prev.x, exY - prev.y) < 52) {
+          nearby++;
+        }
+      }
+      explosionCenters.push({ x: exX, y: exY });
       const fade = Math.max(0.2, 1 - finiteOr(ex.frame, 0) / 8);
       const scale = finiteOr(ex.scale, 1);
       const color = EXPLOSION_COLORS[ex.style] || EXPLOSION_COLORS.fire;
-      const radiusUV = clamp(0.18 * scale * (0.75 + 0.3 * fade), 0.12, 0.36);
-      pushLight(candidates, camX, ex.x, ex.y, color, radiusUV, 1.35 * fade, 100);
+      const radiusUV = clamp(0.18 * scale * (0.75 + 0.3 * fade), 0.12, 0.34);
+      const stackAtten = 1 / (1 + nearby * 0.65);
+      const intensity = Math.max(0.2, 1.05 * fade * stackAtten * flashScale);
+      pushLight(candidates, camX, exX, exY, color, radiusUV, intensity, 100);
     }
   }
 
@@ -294,7 +308,7 @@ export function collectFrameLights(state = G) {
       ? [1.0, 0.24, 0.52]
       : BOSS_CORE_COLORS[boss.type] || BOSS_CORE_COLORS.boss;
     const pulse = 0.95 + 0.18 * Math.sin(time * 6.0);
-    const flashBoost = finiteOr(boss.hitFlash, 0) > 0 ? 0.35 : 0;
+    const flashBoost = (finiteOr(boss.hitFlash, 0) > 0 ? 0.35 : 0) * flashScale;
     pushLight(candidates, camX, boss.x, coreY, coreColor, 0.24, pulse + flashBoost, 95);
 
     if (boss.telegraph && finiteOr(boss.telegraph.timer, 0) > 0) {
@@ -363,7 +377,7 @@ export function collectFrameLights(state = G) {
     for (const orb of state.orbitals) {
       if (!orb) continue;
       const color = orb.cryo ? [0.38, 0.92, 1.0] : [1.0, 0.84, 0.28];
-      const flash = finiteOr(orb.flashTimer, 0) > 0 ? 0.32 : 0;
+      const flash = (finiteOr(orb.flashTimer, 0) > 0 ? 0.32 : 0) * flashScale;
       pushLight(candidates, camX, orb.x, orb.y, color, 0.095, 0.68 + flash, 84);
     }
   }
@@ -411,7 +425,7 @@ export function collectFrameLights(state = G) {
         const aim = finiteOr(pl.vehicle.aimAngle, facing > 0 ? 0 : Math.PI);
         const mx = pl.x + Math.cos(aim) * 32;
         const my = finiteOr(pl.y, GROUND_LINE_Y) - 30 + Math.sin(aim) * 32;
-        pushLight(candidates, camX, mx, my, [1.0, 0.86, 0.36], 0.16, 1.25, 88);
+        pushLight(candidates, camX, mx, my, [1.0, 0.86, 0.36], 0.16, 1.15 * flashScale, 88);
       }
       continue;
     }
