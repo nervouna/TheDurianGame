@@ -1,12 +1,12 @@
 {
   "attract61s": {
     "maxX": 3134,
-    "score": 52010,
+    "score": 51410,
     "combo": 65,
-    "swings": 57,
+    "swings": 54,
     "deflects": 133,
     "thermo": 158,
-    "vehMount": 1050,
+    "vehMount": 994,
     "vehEject": 1,
     "heal": 0
   },

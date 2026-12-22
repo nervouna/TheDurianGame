@@ -19,7 +19,7 @@ import {
   CODEX_ENTRIES,
   getUpgradeCost
 } from './progression.js';
-import { getActiveSynergies, getChoiceSynergies } from './sim/perks.js';
+import { getActiveSynergies, getPerkSynergyPlans } from './sim/perks.js';
 import {
   HUD_WIDTH,
   HUD_HEIGHT,
@@ -382,24 +382,27 @@ export function drawHUD(ctx, gs) {
       );
     }
 
-    if (gs.coopHero && gs.coopHero.hp > 0) {
+    if (gs.coopHero) {
       const coopBox = HUD_RECTS.coopPanel;
       const coopIn = HUD_INNER_LAYOUT.coopPanel;
+      const coopDown = gs.coopHero.hp <= 0;
+      const coopVariety = DURIAN_VARIETIES[gs.coopHero.durianType] || DURIAN_VARIETIES.kampung;
       pxRect(ctx, coopBox.x, coopBox.y, coopBox.w, coopBox.h, 'rgba(16, 12, 28, 0.85)');
-      ctx.fillStyle = '#72efdd';
+      ctx.fillStyle = coopDown ? '#ff4d6d' : '#72efdd';
       ctx.font = 'bold 7px monospace';
-      ctx.fillText('2P', coopIn.labelX, coopIn.labelY);
+      ctx.fillText(coopDown ? '2P' : `2P·${coopVariety.badge}`, coopIn.labelX, coopIn.labelY);
       pxRect(ctx, coopIn.barX, coopIn.barY, coopIn.barW, coopIn.barH, '#140f1d');
+      const coopRatio = coopDown ? 0 : gs.coopHero.hp / Math.max(1, gs.coopHero.maxHp);
       pxRect(
         ctx,
         coopIn.barX + 1,
         coopIn.barY + 1,
-        Math.round((coopIn.barW - 2) * (gs.coopHero.hp / Math.max(1, gs.coopHero.maxHp))),
+        Math.round((coopIn.barW - 2) * coopRatio),
         coopIn.barH - 2,
-        '#4cc9f0'
+        coopDown ? '#ef233c' : '#4cc9f0'
       );
-      ctx.fillStyle = '#fff';
-      ctx.fillText(`${Math.ceil(gs.coopHero.hp)}`, coopIn.hpTextX, coopIn.hpTextY);
+      ctx.fillStyle = coopDown ? '#ff8fa3' : '#fff';
+      ctx.fillText(coopDown ? 'DOWN' : `${Math.ceil(gs.coopHero.hp)}`, coopIn.hpTextX, coopIn.hpTextY);
     }
 
     // 2. Top-Center: 6-Slot SNK Durian Arsenal Box
@@ -1004,7 +1007,7 @@ function drawHeroSelectScreen(ctx, gs) {
   ctx.fillStyle = '#ced4da';
   ctx.font = '7px "Noto Sans SC", monospace';
   ctx.fillText(
-    gs.coopEnabled ? '2P键位: 方向键移动 + 小键盘1挥锤/2跳/3副武' : '按 [C] 可开启双人同屏合作!',
+    gs.coopEnabled ? '2P: 方向键 · 键1锤/2跳/3副 · 4-9或+/-切榴莲' : '按 [C] 可开启双人同屏合作!',
     365,
     237
   );
@@ -1187,8 +1190,9 @@ function drawKopitiamShopScreen(ctx, gs) {
       const sel = gs.shopIndex === idx;
       const cx0 = 28 + idx * 154;
       const cy0 = 84;
-      const choiceSyns = getChoiceSynergies(pk.id, gs.runPerks || []);
-      const primarySyn = choiceSyns[0] || null;
+      const synergyPlans = getPerkSynergyPlans(pk.id, gs.runPerks || []).slice(0, 2);
+      const primaryPlan = synergyPlans[0] || null;
+      const primarySyn = primaryPlan ? primaryPlan.synergy : null;
       pxRect(
         ctx,
         cx0,
@@ -1223,19 +1227,44 @@ function drawKopitiamShopScreen(ctx, gs) {
       if (txt.length > 15) ctx.fillText(txt.slice(15, 30), cx0 + 73, cy0 + 91);
       if (txt.length > 30) ctx.fillText(txt.slice(30, 46), cx0 + 73, cy0 + 104);
 
-      if (primarySyn) {
-        const partnerId = primarySyn.perks.find((id) => id !== pk.id);
-        const partnerDef = RUN_PERKS.find((p) => p.id === partnerId);
-        const flashSyn = Math.floor(gs.time * 6) % 2 === 0;
-        pxRect(ctx, cx0 + 6, cy0 + 114, 134, 32, 'rgba(14, 10, 26, 0.96)');
-        pxRect(ctx, cx0 + 6, cy0 + 114, 134, 2, primarySyn.color);
-        pxRect(ctx, cx0 + 6, cy0 + 114, 2, 32, primarySyn.color);
-        ctx.fillStyle = flashSyn ? '#ffd166' : primarySyn.color;
-        ctx.font = 'bold 8px monospace';
-        ctx.fillText(`SYNERGY: ${primarySyn.name}`, cx0 + 73, cy0 + 126);
-        ctx.fillStyle = '#bef264';
-        ctx.font = 'bold 7px "Noto Sans SC", monospace';
-        ctx.fillText(`+ ${partnerDef ? partnerDef.name : partnerId}`, cx0 + 73, cy0 + 139);
+      if (synergyPlans.length > 0) {
+        const boxH = synergyPlans.length > 1 ? 40 : 32;
+        const boxY = cy0 + (synergyPlans.length > 1 ? 108 : 114);
+        pxRect(ctx, cx0 + 6, boxY, 134, boxH, 'rgba(14, 10, 26, 0.96)');
+        pxRect(ctx, cx0 + 6, boxY, 134, 2, primarySyn.color);
+        pxRect(ctx, cx0 + 6, boxY, 2, boxH, primarySyn.color);
+        synergyPlans.forEach((plan, planIdx) => {
+          const syn = plan.synergy;
+          const partnerDef = RUN_PERKS.find((p) => p.id === plan.partnerId);
+          const partnerName = partnerDef ? partnerDef.name : plan.partnerId;
+          const stacked = synergyPlans.length > 1;
+          const rowY = boxY + (stacked ? 11 + planIdx * 16 : 12);
+          if (plan.ready) {
+            const flashSyn = Math.floor(gs.time * 6) % 2 === 0;
+            ctx.fillStyle = flashSyn ? '#ffd166' : syn.color;
+            ctx.font = 'bold 8px monospace';
+            ctx.fillText(`SYNERGY: ${syn.name}`, cx0 + 73, rowY);
+            if (!stacked) {
+              ctx.fillStyle = '#bef264';
+              ctx.font = 'bold 7px "Noto Sans SC", monospace';
+              ctx.fillText(`+ ${partnerName}`, cx0 + 73, rowY + 13);
+            }
+          } else if (!stacked) {
+            ctx.fillStyle = syn.color;
+            ctx.font = 'bold 7px monospace';
+            ctx.fillText(`NEXT: ${syn.name}`, cx0 + 73, rowY);
+            ctx.fillStyle = '#cbd5e1';
+            ctx.font = 'bold 7px "Noto Sans SC", monospace';
+            ctx.fillText(`未来还需 ${partnerName}`, cx0 + 73, rowY + 12);
+          } else {
+            ctx.fillStyle = syn.color;
+            ctx.font = 'bold 7px monospace';
+            ctx.fillText(`NEXT: ${syn.name}`, cx0 + 73, rowY);
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = 'bold 6px "Noto Sans SC", monospace';
+            ctx.fillText(`需 ${partnerName}`, cx0 + 73, rowY + 8);
+          }
+        });
       }
 
       ctx.fillStyle = sel ? '#a3e635' : '#8d99ae';

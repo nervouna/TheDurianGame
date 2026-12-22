@@ -321,6 +321,80 @@ function drawMission1Cues(ctx) {
       ctx.restore();
     }
   }
+
+  drawAdvancedMission1Cues(ctx, cues);
+}
+
+function drawDownedRescueMarker(ctx, pl) {
+  const pulse = 0.55 + 0.45 * Math.sin(G.time * 7);
+  const progress = Math.max(0, Math.min(1, (pl.reviveProgress || 0) / 1.05));
+  const x = Math.round(pl.x);
+  const y = Math.round(pl.y - 58);
+  const tag = pl.playerIndex === 1 ? '2P' : '1P';
+  pxRect(ctx, x - 22, y - 8, 44, 12, 'rgba(20, 8, 14, 0.9)');
+  pxRect(ctx, x - 22, y - 8, 44, 2, '#ff4d6d');
+  ctx.fillStyle = pulse > 0.7 ? '#ffd166' : '#ff8fa3';
+  ctx.font = 'bold 7px "Noto Sans SC", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(progress > 0 ? `${tag} 救援中` : `${tag} 靠近救援`, x, y + 1);
+  pxRect(ctx, x - 18, y + 6, 36, 3, '#140f1d');
+  pxRect(ctx, x - 17, y + 7, Math.max(2, Math.round(34 * progress)), 1, '#72efdd');
+  ctx.textAlign = 'left';
+}
+
+function drawAdvancedMission1Cues(ctx, cues) {
+  if (!G.hero) return;
+  const bob = Math.round(Math.sin(G.time * 5.2) * 2);
+
+  if (cues.spinAlpha > 0.01) {
+    const sx = G.hero.x;
+    const sy = G.hero.y - 84 + bob;
+    const hold = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(G.time * 5));
+    ctx.save();
+    ctx.globalAlpha = cues.spinAlpha;
+    drawKeycap(ctx, sx - 22, sy, 'J', '#ff9f1c');
+    pxRect(ctx, sx - 8, sy - 4, 34, 7, '#140f1d');
+    pxRect(ctx, sx - 7, sy - 3, Math.max(4, Math.round(32 * hold)), 5, '#ff9f1c');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 7px "Noto Sans SC", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('按住 · 大风车弹反', sx - 8, sy + 14);
+    ctx.restore();
+  }
+
+  if (cues.switchAlpha > 0.01) {
+    const sx = G.hero.x;
+    const sy = G.hero.y - 84 + bob;
+    ctx.save();
+    ctx.globalAlpha = cues.switchAlpha;
+    drawKeycap(ctx, sx - 28, sy, '1', '#ffd166');
+    drawKeycap(ctx, sx - 10, sy, '6', '#ff9f1c');
+    drawKeycap(ctx, sx + 10, sy, 'Q', '#a3e635');
+    drawKeycap(ctx, sx + 26, sy, 'E', '#72efdd');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 7px "Noto Sans SC", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('切换榴莲', sx - 20, sy + 16);
+    ctx.restore();
+  }
+
+  if (cues.igniteAlpha > 0.01) {
+    const gas = (G.gasClouds || []).find((g) => g && g.life > 0.2 && Math.abs(g.x - G.hero.x) < 260);
+    const sx = gas ? gas.x : G.hero.x + 28;
+    const sy = (gas ? gas.y : G.hero.y - 36) - 28 + bob;
+    ctx.save();
+    ctx.globalAlpha = cues.igniteAlpha;
+    pxRect(ctx, sx - 16, sy - 6, 10, 8, '#65a30d');
+    pxRect(ctx, sx - 12, sy - 10, 6, 4, '#a3e635');
+    pxRect(ctx, sx + 2, sy - 8, 8, 10, '#fb5607');
+    pxRect(ctx, sx + 4, sy - 12, 4, 4, '#ffbe0b');
+    pxRect(ctx, sx + 14, sy - 6, 8, 8, '#f72585');
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 7px "Noto Sans SC", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('毒雾点火 · 大爆炸', sx - 18, sy + 14);
+    ctx.restore();
+  }
 }
 
 function drawWorldEntities(ctx, art) {
@@ -378,7 +452,12 @@ function drawWorldEntities(ctx, art) {
     [G.coopHero, G.coopFlail],
     [G.hero, G.flail]
   ]) {
-    if (!pl || pl.hp <= 0) continue;
+    if (!pl) continue;
+    if (pl.hp <= 0) {
+      drawHero(ctx, pl, G.time, false);
+      drawDownedRescueMarker(ctx, pl);
+      continue;
+    }
     if (pl.vehicle) {
       drawVehicle(ctx, pl.vehicle, G.time, pl);
     } else {

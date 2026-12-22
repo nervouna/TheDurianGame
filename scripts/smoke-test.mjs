@@ -130,6 +130,7 @@ const {
   classifyPopupPriority,
   addPopup,
   loadPrefs,
+  applyAudioPrefs,
   setReduceFlashing,
   toggleReduceFlashing,
   rng
@@ -225,10 +226,11 @@ const { spawnEnemy } = await import('../src/sim/enemies.js');
 const {
   PERK_SYNERGIES,
   getActiveSynergies,
-  getChoiceSynergies
+  getChoiceSynergies,
+  getPerkSynergyPlans
 } = await import('../src/sim/perks.js');
 const { applyBootQueryParams } = await import('../src/core/bridge.js');
-const { hasInputOverride } = await import('../src/core/input.js');
+const { hasInputOverride, handleCanvasMouseMove, isKeyDown } = await import('../src/core/input.js');
 const { getHeroPortraitMood, drawHUD, drawOverlay } = await import('../src/ui.js');
 const {
   HUD_WIDTH,
@@ -4822,9 +4824,14 @@ function createMockAudioContext(sampleRate = 44100) {
         tapKey('KeyJ');
         assert(G.reduceFlashing === true, 'Expected confirm on pauseIndex 2 to toggle reduceFlashing ON');
         assert(G.state === 'paused', 'Toggling Reduce Flash should stay in Pause menu');
+        const persistedPrefs = JSON.parse(globalThis.localStorage.getItem(PREFS_KEY) || '{}');
         assert(
-          globalThis.localStorage.getItem(PREFS_KEY) === JSON.stringify({ reduceFlashing: true }),
-          `Expected prefs persisted in ${PREFS_KEY}, got ${globalThis.localStorage.getItem(PREFS_KEY)}`
+          persistedPrefs.reduceFlashing === true,
+          `Expected reduceFlashing persisted in ${PREFS_KEY}, got ${globalThis.localStorage.getItem(PREFS_KEY)}`
+        );
+        assert(
+          typeof persistedPrefs.muted === 'boolean',
+          `Expected mute pref to round-trip with reduceFlashing, got ${globalThis.localStorage.getItem(PREFS_KEY)}`
         );
         assert(loadPrefs().reduceFlashing === true, 'Expected loadPrefs() to read reduceFlashing=true');
         assert(
@@ -5571,6 +5578,289 @@ function createMockAudioContext(sampleRate = 44100) {
       if (savedGateSprite === undefined) delete hdAssets.sprites.prop_jetty_gate;
       else hdAssets.sprites.prop_jetty_gate = savedGateSprite;
     }
+  }
+
+  // 24. Input feel, burn DoT, Mission 1 lessons, 2P co-op, mute persistence, synergy planning
+  {
+    api.clearInputState();
+    G.attractMode = false;
+    G.coopEnabled = false;
+    api.setSeed(8801);
+    api.loadMission(0, 'ah_keong');
+    api.clearInputState();
+
+    const groundedY = G.hero.y;
+    G.hitstop = 0.12;
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyK', preventDefault() {} });
+    api.stepFrames(1);
+    assert(
+      G.hero.y === groundedY && G.hero.vy === 0 && G.hitstop > 0,
+      `Jump pressed during hitstop must not be consumed early (y=${G.hero.y}, vy=${G.hero.vy}, hitstop=${G.hitstop})`
+    );
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyK' });
+    api.stepFrames(12);
+    assert(
+      G.hero.vy < -200,
+      `Jump pressed during hitstop must buffer and release, got vy=${G.hero.vy}`
+    );
+
+    api.loadMission(0, 'ah_keong');
+    api.clearInputState();
+    G.hitstop = 0.1;
+    G.flail.state = 'idle';
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyJ', preventDefault() {} });
+    api.stepFrames(1);
+    assert(G.flail.state === 'idle', `Swing must wait out hitstop, got state=${G.flail.state}`);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyJ' });
+    api.stepFrames(10);
+    assert(G.flail.state !== 'idle', `Buffered swing must start after hitstop, got state=${G.flail.state}`);
+
+    api.loadMission(0, 'ah_keong');
+    api.clearInputState();
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyD', preventDefault() {} });
+    assert(isKeyDown('KeyD') === true, 'Expected KeyD to be held before blur');
+    globalThis.window.dispatchEvent('blur');
+    assert(isKeyDown('KeyD') === false, 'Blur must release held movement keys');
+    api.stepFrames(4);
+    assert(Math.abs(G.hero.vx) < 1, `Hero must not keep moving after blur, vx=${G.hero.vx}`);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyD' });
+
+    api.openTitlePreview();
+    api.clearInputState();
+    G.attractMode = false;
+    G.menuIndex = 0;
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyS', preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyS' });
+    assert(G.menuIndex === 1, `Keyboard should move title selection to 1, got ${G.menuIndex}`);
+    const menuCanvas = {
+      getBoundingClientRect() {
+        return { left: 0, top: 0, width: 512, height: 288 };
+      }
+    };
+    handleCanvasMouseMove({ clientX: 200, clientY: 100 }, menuCanvas);
+    api.stepFrames(1);
+    assert(G.menuIndex === 0, `Mouse movement should retarget title selection, got ${G.menuIndex}`);
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keydown', { code: 'KeyS', preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'KeyS' });
+    assert(
+      G.menuIndex === 1,
+      `Stationary mouse hover must not override keyboard selection, got ${G.menuIndex}`
+    );
+    api.stepFrames(2);
+    assert(G.menuIndex === 1, `Selection must stay on the keyboard item while the mouse is still, got ${G.menuIndex}`);
+    handleCanvasMouseMove({ clientX: 210, clientY: 168 }, menuCanvas);
+    api.stepFrames(1);
+    assert(G.menuIndex === 2, `A real mouse move should update selection, got ${G.menuIndex}`);
+
+    api.setSeed(8802);
+    G.coopEnabled = false;
+    G.attractMode = false;
+    api.loadMission(0, 'ah_keong');
+    api.clearInputState();
+    for (const w of G.waves) w.spawned = true;
+    G.enemies.length = 0;
+    spawnEnemy({ type: 'mars_grunt', x: 420, y: GROUND_Y });
+    const burning = G.enemies[0];
+    burning.hp = 180;
+    burning.burnTimer = 2.4;
+    burning.burnTick = 0;
+    const burnHp = burning.hp;
+    api.stepFrames(31);
+    assert(burning.burnTimer < 2.4, `burnTimer must tick down, got ${burning.burnTimer}`);
+    assert(burning.hp <= burnHp - 6, `Burn DoT should deal at least 6 damage, hp ${burnHp} -> ${burning.hp}`);
+    const burnCtx = makeMockCanvas(1024, 576).getContext('2d');
+    renderScene(burnCtx, 1024, 576);
+
+    api.loadMission(0, 'ah_keong');
+    assert(
+      G.m1Cues && G.m1Cues.spinAlpha === 0 && G.m1Cues.switchAlpha === 0 && G.m1Cues.igniteAlpha === 0,
+      'Mission 1 advanced cues should start hidden'
+    );
+    api.setInputState({ keys: { KeyD: true, KeyJ: true }, justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.setInputState({ keys: { KeyD: true, KeyJ: true } });
+    api.stepFrames(36);
+    api.clearInputState();
+    assert(G.m1Cues.swung === true && G.m1Cues.spun === true, 'Holding J should teach and register the spin');
+    assert(G.m1Cues.spinAlpha > 0 || G.m1Cues.switchAlpha > 0, 'Spin lesson should have appeared before or as it completes');
+    G.m1Cues.spinAlpha = 0;
+    G.m1Cues.spinDismissed = true;
+    G.hero.durianType = 'redprawn';
+    api.stepFrames(24);
+    assert(G.m1Cues.switched === true, 'Changing durian variety should complete the switch lesson');
+    assert(G.m1Cues.igniteAlpha > 0.25, `Ignite lesson should appear after the switch lesson, alpha=${G.m1Cues.igniteAlpha}`);
+    triggerThermobaricCombo(G.hero.x + 30, GROUND_Y - 10, 36);
+    assert(G.m1Cues.ignited === true, 'Thermobaric combo should complete the ignite lesson');
+    renderScene(makeMockCanvas(1024, 576).getContext('2d'), 1024, 576);
+
+    const futurePlans = getPerkSynergyPlans('orbit_satellites', []);
+    assert(futurePlans.length >= 2, `Expected orbit perk to preview multiple synergies, got ${futurePlans.length}`);
+    assert(futurePlans.every((plan) => plan.ready === false), 'Future synergies must be listed before either partner is owned');
+    const mixedPlans = getPerkSynergyPlans('triple_deflect', [{ id: 'thunder_coil' }]);
+    assert(
+      mixedPlans[0] && mixedPlans[0].ready === true && mixedPlans[0].synergy.id === 'voltaic_parry',
+      'Ready synergy should sort ahead of future plans'
+    );
+    assert(
+      mixedPlans.some((plan) => plan.synergy.id === 'solar_aegis' && plan.ready === false),
+      'Unowned partner synergy should still be previewed'
+    );
+
+    api.setSeed(8803);
+    G.coopEnabled = true;
+    G.attractMode = false;
+    api.loadMission(0, 'ah_keong');
+    api.clearInputState();
+    for (const w of G.waves) w.spawned = true;
+    G.enemies.length = 0;
+    G.bullets.length = 0;
+    spawnEnemy({ type: 'kamikaze_jelly', x: 300, y: 120 });
+    const jelly = G.enemies.find((e) => e.type === 'kamikaze_jelly');
+    G.hero.x = 80;
+    G.hero.y = GROUND_Y;
+    G.coopHero.x = 470;
+    G.coopHero.y = GROUND_Y;
+    G.hero.hp = G.hero.maxHp;
+    G.coopHero.hp = G.coopHero.maxHp;
+    const jellyStart = jelly.x;
+    api.stepFrames(18);
+    assert(jelly.hp > 0 && jelly.x > jellyStart + 6, `Enemy AI should chase nearer 2P, x ${jellyStart} -> ${jelly.x}`);
+
+    G.enemies.length = 0;
+    G.bullets.length = 0;
+    G.revives = 0;
+    G.hero.invuln = 0;
+    G.hero.hp = 6;
+    G.coopHero.invuln = 0;
+    G.coopHero.hp = G.coopHero.maxHp;
+    hurtPlayer(G.hero, 40);
+    assert(G.state === 'playing' && G.hero.hp <= 0, `1P down must not end the run while 2P lives (state=${G.state})`);
+    G.coopHero.x = G.hero.x;
+    G.coopHero.y = G.hero.y;
+    api.stepFrames(70);
+    assert(G.state === 'playing' && G.hero.hp > 0, `Standing beside a downed partner should revive them, hp=${G.hero.hp}`);
+
+    api.clearInputState();
+    const beforeVariety = G.coopHero.durianType;
+    globalThis.window.dispatchEvent('keydown', { code: 'NumpadAdd', preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'NumpadAdd' });
+    assert(
+      G.coopHero.durianType !== beforeVariety,
+      `2P Numpad+ should cycle durians, stayed on ${G.coopHero.durianType}`
+    );
+    globalThis.window.dispatchEvent('keydown', { code: 'Numpad7', preventDefault() {} });
+    api.stepFrames(1);
+    globalThis.window.dispatchEvent('keyup', { code: 'Numpad7' });
+    assert(G.coopHero.durianType === 'redprawn', `2P Numpad7 should select red prawn, got ${G.coopHero.durianType}`);
+
+    G.coins = 120;
+    G.perkDraftChoices = [];
+    G.shopIndex = 0;
+    G.state = 'shop';
+    G.hero.hp = 20;
+    G.coopHero.hp = 11;
+    const coopRations = G.coopHero.pulpRations;
+    const coopMusang = G.coopHero.ammo.musang;
+    api.setInputState({ justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.clearInputState();
+    assert(G.hero.hp >= 90, `Shop feast should heal 1P, hp=${G.hero.hp}`);
+    assert(G.coopHero.hp >= 80, `Shop feast should heal 2P, hp=${G.coopHero.hp}`);
+    assert(G.coopHero.pulpRations === coopRations + 2, 'Shop feast should restock 2P rations');
+    G.shopIndex = 1;
+    G.state = 'shop';
+    api.setInputState({ justPressed: { KeyJ: true } });
+    api.stepFrames(1);
+    api.clearInputState();
+    assert(G.coopHero.ammo.musang === coopMusang + 14, `Shop ammo crate should refill 2P, got ${G.coopHero.ammo.musang}`);
+
+    G.enemies.length = 0;
+    G.bullets.length = 0;
+    G.state = 'playing';
+    G.revives = 1;
+    G.coopHero.hp = 5;
+    G.coopHero.invuln = 0;
+    hurtPlayer(G.coopHero, 40);
+    assert(
+      G.state === 'playing' && G.revives === 0 && G.coopHero.hp === G.coopHero.maxHp,
+      `Revive token should full-heal 2P, hp=${G.coopHero && G.coopHero.hp} revives=${G.revives} state=${G.state}`
+    );
+    G.revives = 0;
+    G.hero.hp = 4;
+    G.hero.invuln = 0;
+    G.coopHero.hp = 4;
+    G.coopHero.invuln = 0;
+    hurtPlayer(G.hero, 30);
+    assert(G.state === 'playing', 'Downing 1P first should leave 2P to fight');
+    hurtPlayer(G.coopHero, 30);
+    assert(G.state === 'gameover', 'The run should end only after both co-op heroes are down');
+
+    const savedPrefs = globalThis.localStorage.getItem(PREFS_KEY);
+    if (sfx.muted) sfx.toggleMute();
+    assert(sfx.toggleMute() === true, 'Mute toggle should return true');
+    const mutedPrefs = JSON.parse(globalThis.localStorage.getItem(PREFS_KEY) || '{}');
+    assert(mutedPrefs.muted === true, `Mute must persist in localStorage, got ${globalThis.localStorage.getItem(PREFS_KEY)}`);
+    assert(sfx.toggleMute() === false, 'Second toggle should unmute');
+    assert(JSON.parse(globalThis.localStorage.getItem(PREFS_KEY)).muted === false, 'Unmute must persist');
+    globalThis.localStorage.setItem(PREFS_KEY, JSON.stringify({ reduceFlashing: true, muted: true }));
+    applyAudioPrefs();
+    assert(sfx.muted === true && loadPrefs().muted === true, 'applyAudioPrefs should restore a saved mute');
+    globalThis.localStorage.setItem(PREFS_KEY, JSON.stringify({ reduceFlashing: false, muted: false }));
+    applyAudioPrefs();
+    assert(sfx.muted === false, 'applyAudioPrefs should clear mute');
+
+    const realStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem() {
+        throw new Error('storage blocked');
+      },
+      setItem() {
+        throw new Error('storage blocked');
+      }
+    };
+    assert(loadPrefs().muted === false && loadPrefs().reduceFlashing === false, 'Broken storage should fall back safely');
+    sfx.toggleMute();
+    globalThis.localStorage = realStorage;
+    if (sfx.muted) sfx.toggleMute();
+    if (savedPrefs === null) {
+      if (globalThis.localStorage._store) delete globalThis.localStorage._store[PREFS_KEY];
+    } else {
+      globalThis.localStorage.setItem(PREFS_KEY, savedPrefs);
+    }
+    applyAudioPrefs();
+
+    api.openShopPreview();
+    G.runPerks = [];
+    G.perkDraftChoices = [
+      RUN_PERKS.find((p) => p.id === 'orbit_satellites'),
+      RUN_PERKS.find((p) => p.id === 'frost_heart'),
+      RUN_PERKS.find((p) => p.id === 'slug_mechanic')
+    ];
+    G.shopIndex = 0;
+    const futureText = [];
+    const futureBase = makeMockCanvas(1024, 576).getContext('2d');
+    const futureCtx = {
+      ...futureBase,
+      canvas: { width: 1024, height: 576 },
+      fillText(txt) {
+        futureText.push(String(txt));
+      }
+    };
+    renderUI(futureCtx, 1024, 576);
+    assert(
+      futureText.some((t) => t.startsWith('NEXT:')),
+      `Perk cards should preview future synergies before the partner is owned, saw=${JSON.stringify(futureText)}`
+    );
+
+    G.coopEnabled = false;
+    G.coopHero = null;
+    G.coopFlail = null;
+    api.clearInputState();
+    G.attractMode = false;
   }
 
   console.log(

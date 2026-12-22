@@ -1,4 +1,4 @@
-import { G, GRAVITY, hasPerk, addPopup } from '../core/state.js';
+import { G, W, GRAVITY, hasPerk, addPopup } from '../core/state.js';
 import {
   isKeyDown,
   wasJustPressed,
@@ -199,6 +199,15 @@ function readPlayerControls(p) {
   if (isKeyDown('ArrowLeft')) moveDir -= 1;
   if (isKeyDown('ArrowRight')) moveDir += 1;
 
+  if (wasJustPressed('Numpad4')) cycleDurianVariety(p, 'kampung');
+  if (wasJustPressed('Numpad5')) cycleDurianVariety(p, 'musang');
+  if (wasJustPressed('Numpad6')) cycleDurianVariety(p, 'bio');
+  if (wasJustPressed('Numpad7')) cycleDurianVariety(p, 'redprawn');
+  if (wasJustPressed('Numpad8')) cycleDurianVariety(p, 'blackthorn');
+  if (wasJustPressed('Numpad9')) cycleDurianVariety(p, 'bamboo');
+  if (wasJustPressed('NumpadAdd') || wasJustPressed('BracketRight')) cycleDurianVariety(p, null, 1);
+  if (wasJustPressed('NumpadSubtract') || wasJustPressed('BracketLeft')) cycleDurianVariety(p, null, -1);
+
   return {
     isP2: true,
     moveDir,
@@ -309,7 +318,10 @@ export function updateSinglePlayer(p, f, dt) {
   p.jumpBufferTimer = p.jumpBuffer.bufferTimer;
 
   const minX = Math.max(18, G.camX + 16);
-  const maxX = G.levelLength - 24;
+  let maxX = G.levelLength - 24;
+  if (G.mode === 'campaign' && partnerIsDown(p)) {
+    maxX = Math.min(maxX, G.camX + W - 22);
+  }
   p.x = Math.max(minX, Math.min(maxX, p.x));
 
   if (p.overheatTimer > 0) {
@@ -338,6 +350,95 @@ export function updateSinglePlayer(p, f, dt) {
   updateHeroAnim(p, f, dt);
 }
 
+function partnerIsDown(p) {
+  if (!p || !G.hero || !G.coopHero) return false;
+  const other = p.playerIndex === 1 ? G.hero : G.coopHero;
+  return Boolean(other && other.hp <= 0);
+}
+
+const COOP_REVIVE_RANGE = 46;
+const COOP_REVIVE_TIME = 1.05;
+
+function updateCoopRevive(dt) {
+  if (!G.coopHero || !G.hero) return;
+  const pair = [G.hero, G.coopHero];
+  for (const downed of pair) {
+    if (!downed || downed.hp > 0) {
+      if (downed) downed.reviveProgress = 0;
+      continue;
+    }
+    const ally = downed === G.hero ? G.coopHero : G.hero;
+    if (!ally || ally.hp <= 0) {
+      downed.reviveProgress = 0;
+      continue;
+    }
+    const near = Math.hypot(ally.x - downed.x, ally.y - downed.y) <= COOP_REVIVE_RANGE;
+    if (!near) {
+      downed.reviveProgress = 0;
+      continue;
+    }
+    downed.reviveProgress = (downed.reviveProgress || 0) + dt;
+    if (downed.reviveProgress < COOP_REVIVE_TIME) continue;
+    downed.hp = Math.max(1, Math.round(downed.maxHp * 0.42));
+    downed.invuln = 1.5;
+    downed.hurtTimer = 0;
+    downed.reviveProgress = 0;
+    downed.downAnnounce = false;
+    downed.vx = 0;
+    downed.vy = 0;
+    downed.onGround = true;
+    downed.y = GROUND_Y;
+    downed.jumpsLeft = downed.maxJumps;
+    const tag = downed.playerIndex === 1 ? '2P' : '1P';
+    addPopup(downed.x, downed.y - 48, `${tag} 归队!`, '#72efdd', 1.05);
+    sfx.pickup('BACK IN!');
+  }
+}
+
+function fadeCueAlpha(value, hide, dt) {
+  if (hide) return Math.max(0, value - dt * 2.8);
+  return Math.min(1, value + dt * 2.2);
+}
+
+function updateMission1Cues(rawDt) {
+  if (!(G.mode === 'campaign' && G.stageIndex === 0 && G.m1Cues && G.hero)) return;
+  const cues = G.m1Cues;
+  if (G.hero.vx > 10 || G.hero.x > 108) cues.movedRight = true;
+  if (G.hero.swingCount > 0 || (G.flail && G.flail.state !== 'idle')) cues.swung = true;
+  if (G.hero.vehicle) cues.mounted = true;
+  if (G.flail && G.flail.state === 'spin') cues.spun = true;
+  if (G.hero.durianType && G.hero.durianType !== 'kampung') cues.switched = true;
+
+  if (cues.movedRight) cues.moveAlpha = Math.max(0, cues.moveAlpha - rawDt * 2.8);
+  if (cues.swung) cues.swingAlpha = Math.max(0, cues.swingAlpha - rawDt * 2.8);
+  if (cues.mounted) cues.mountAlpha = Math.max(0, cues.mountAlpha - rawDt * 2.8);
+
+  const gasNearby = Array.isArray(G.gasClouds) && G.gasClouds.some(
+    (g) => g && g.life > 0.2 && Math.abs(g.x - G.hero.x) < 240
+  );
+  const basicsClear = (cues.moveAlpha || 0) < 0.18 && (cues.swingAlpha || 0) < 0.18;
+  const gasInterrupt = gasNearby && !cues.ignited && basicsClear;
+
+  const showSpin = !cues.spun && !cues.spinDismissed && basicsClear && cues.swung && !gasInterrupt;
+  cues.spinAlpha = fadeCueAlpha(cues.spinAlpha || 0, !showSpin, rawDt);
+  if (showSpin && cues.spinAlpha > 0.9) {
+    cues.spinSeen = (cues.spinSeen || 0) + rawDt;
+    if (cues.spinSeen > 4.5) cues.spinDismissed = true;
+  }
+
+  const spinClear = cues.spun || cues.spinDismissed;
+  const showSwitch = !cues.switched && !cues.switchDismissed && spinClear && cues.spinAlpha < 0.15 && basicsClear && !gasInterrupt;
+  cues.switchAlpha = fadeCueAlpha(cues.switchAlpha || 0, !showSwitch, rawDt);
+  if (showSwitch && cues.switchAlpha > 0.9) {
+    cues.switchSeen = (cues.switchSeen || 0) + rawDt;
+    if (cues.switchSeen > 4.5) cues.switchDismissed = true;
+  }
+
+  const switchClear = cues.switched || cues.switchDismissed;
+  const showIgnite = !cues.ignited && basicsClear && (gasNearby || (switchClear && cues.switchAlpha < 0.15));
+  cues.igniteAlpha = fadeCueAlpha(cues.igniteAlpha || 0, !showIgnite, rawDt);
+}
+
 export function updatePlaying(dt, rawDt = dt) {
   if (G.bannerTimer > 0) G.bannerTimer -= rawDt;
   if (G.rescueTimer > 0) G.rescueTimer = Math.max(0, G.rescueTimer - rawDt);
@@ -354,16 +455,8 @@ export function updatePlaying(dt, rawDt = dt) {
 
   updateSinglePlayer(G.hero, G.flail, dt);
   if (G.coopHero) updateSinglePlayer(G.coopHero, G.coopFlail, dt);
-
-  if (G.mode === 'campaign' && G.stageIndex === 0 && G.m1Cues && G.hero) {
-    const cues = G.m1Cues;
-    if (G.hero.vx > 10 || G.hero.x > 108) cues.movedRight = true;
-    if (G.hero.swingCount > 0 || (G.flail && G.flail.state !== 'idle')) cues.swung = true;
-    if (G.hero.vehicle) cues.mounted = true;
-    if (cues.movedRight) cues.moveAlpha = Math.max(0, cues.moveAlpha - rawDt * 2.8);
-    if (cues.swung) cues.swingAlpha = Math.max(0, cues.swingAlpha - rawDt * 2.8);
-    if (cues.mounted) cues.mountAlpha = Math.max(0, cues.mountAlpha - rawDt * 2.8);
-  }
+  updateCoopRevive(dt);
+  updateMission1Cues(rawDt);
 
   updateVehicles(dt);
   updatePerkSystems(dt);

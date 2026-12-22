@@ -9,17 +9,23 @@ export const mouse = {
   leftDown: false,
   leftJust: false,
   rightJust: false,
-  active: false
+  active: false,
+  moved: false
 };
 
 const padKeys = {};
 const padJustPressed = {};
 const prevPadButtons = new Map();
+const latchedJustPressed = {};
+let latchedMouseLeft = false;
+let latchedMouseRight = false;
 let inputOverride = null;
 let overrideSnapshot = null;
 let physicalInputHandler = null;
 let boundWindow = false;
 const boundCanvases = new WeakSet();
+
+const EDGE_SKIP_CODES = new Set(['KeyM', 'Escape', 'KeyP', 'KeyR', 'KeyV', 'F3']);
 
 const PREVENT_SCROLL_CODES = new Set([
   'Space',
@@ -95,8 +101,15 @@ export function hasActiveInput() {
   return Boolean(mouse.leftDown || mouse.leftJust || mouse.rightJust);
 }
 
+function clearLatchedEdges() {
+  for (const k in latchedJustPressed) delete latchedJustPressed[k];
+  latchedMouseLeft = false;
+  latchedMouseRight = false;
+}
+
 export function resetInputState() {
   clearInputOverride();
+  clearLatchedEdges();
   for (const k in keys) delete keys[k];
   for (const k in justPressed) delete justPressed[k];
   for (const k in padKeys) delete padKeys[k];
@@ -106,6 +119,47 @@ export function resetInputState() {
   mouse.leftJust = false;
   mouse.rightJust = false;
   mouse.active = false;
+  mouse.moved = false;
+}
+
+export function clearHeldInputs() {
+  for (const k in keys) keys[k] = false;
+  for (const k in padKeys) padKeys[k] = false;
+  clearLatchedEdges();
+  mouse.leftDown = false;
+  mouse.leftJust = false;
+  mouse.rightJust = false;
+}
+
+function rememberEdgeCode(code) {
+  if (!code || EDGE_SKIP_CODES.has(code)) return;
+  latchedJustPressed[code] = true;
+}
+
+export function latchUnconsumedEdges() {
+  for (const k in justPressed) {
+    if (justPressed[k]) rememberEdgeCode(k);
+  }
+  for (const k in padJustPressed) {
+    if (padJustPressed[k]) rememberEdgeCode(k);
+  }
+  if (mouse.leftJust) latchedMouseLeft = true;
+  if (mouse.rightJust) latchedMouseRight = true;
+}
+
+export function releaseLatchedEdges() {
+  for (const k in latchedJustPressed) {
+    if (latchedJustPressed[k]) justPressed[k] = true;
+    delete latchedJustPressed[k];
+  }
+  if (latchedMouseLeft) {
+    mouse.leftJust = true;
+    latchedMouseLeft = false;
+  }
+  if (latchedMouseRight) {
+    mouse.rightJust = true;
+    latchedMouseRight = false;
+  }
 }
 
 function setGamepadCode(code, pressed) {
@@ -214,7 +268,8 @@ export function getMouseState() {
       leftDown: Boolean(ov.mouse.leftDown),
       leftJust: Boolean(ov.mouse.leftJust),
       rightJust: Boolean(ov.mouse.rightJust),
-      active: ov.mouse.active ?? true
+      active: ov.mouse.active ?? true,
+      moved: Boolean(ov.mouse.moved)
     };
   }
   return mouse;
@@ -291,10 +346,17 @@ export function handlePhysicalKeyUp(e) {
 }
 
 export function handleCanvasMouseMove(e, canvas) {
+  let nx = mouse.x;
+  let ny = mouse.y;
   if (canvas && typeof canvas.getBoundingClientRect === 'function') {
     const rect = canvas.getBoundingClientRect();
-    mouse.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
-    mouse.y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H;
+    nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
+    ny = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H;
+  }
+  if (nx !== mouse.x || ny !== mouse.y) {
+    mouse.x = nx;
+    mouse.y = ny;
+    mouse.moved = true;
   }
   mouse.active = true;
   if (physicalInputHandler) {
@@ -327,6 +389,12 @@ export function bindInput(canvas) {
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) mouse.leftDown = false;
     });
+    window.addEventListener('blur', clearHeldInputs);
+    if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') clearHeldInputs();
+      });
+    }
   }
 
   if (canvas && !boundCanvases.has(canvas) && typeof canvas.addEventListener === 'function') {
@@ -344,5 +412,6 @@ export function endInputFrame() {
   for (const k in padJustPressed) delete padJustPressed[k];
   mouse.leftJust = false;
   mouse.rightJust = false;
+  mouse.moved = false;
   overrideSnapshot = null;
 }

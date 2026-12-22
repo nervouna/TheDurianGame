@@ -1,5 +1,5 @@
 import { W, H, G } from './state.js';
-import { pollInput, endInputFrame, wasJustPressed } from './input.js';
+import { pollInput, endInputFrame, wasJustPressed, latchUnconsumedEdges, releaseLatchedEdges } from './input.js';
 import { sfx } from '../audio.js';
 import { FX_PRESETS, normalizeFxPreset, syncScanlinesOverlay } from '../render/webgl_pipeline.js';
 
@@ -79,10 +79,27 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
+function selectCameraSubject() {
+  const hero = G.hero;
+  const coop = G.coopHero;
+  if (hero && hero.hp > 0) return hero;
+  if (coop && coop.hp > 0) return coop;
+  return hero;
+}
+
+function getDownedCoopBody() {
+  if (!G.hero || !G.coopHero) return null;
+  if (G.hero.hp <= 0 && G.coopHero.hp > 0) return G.hero;
+  if (G.coopHero.hp <= 0 && G.hero.hp > 0) return G.coopHero;
+  return null;
+}
+
 export function updateCamera(dt) {
-  if (!G.hero) return;
+  const subject = selectCameraSubject();
+  if (!subject) return;
   const maxCam = Math.max(0, G.levelLength - W);
-  const lookAhead = (G.hero.facing >= 0 ? 1 : -1) * 36;
+  const lookAhead = (subject.facing >= 0 ? 1 : -1) * 36;
+  const downed = G.mode === 'campaign' ? getDownedCoopBody() : null;
 
   if (G.bossFinisher && G.bossFinisher.timer > 0) {
     const desiredCam = clamp(G.bossFinisher.x - W * 0.56, 0, maxCam);
@@ -91,7 +108,7 @@ export function updateCamera(dt) {
   }
 
   if (G.bossRef && G.bossRef.hp > 0) {
-    const midCam = (G.hero.x + G.bossRef.x) * 0.5 - W * 0.5;
+    const midCam = (subject.x + G.bossRef.x) * 0.5 - W * 0.5;
     const minShowBoss = G.bossRef.x - (W - 64);
     const introBias = G.bossRef.x - W * 0.68;
     const desiredCam =
@@ -103,13 +120,21 @@ export function updateCamera(dt) {
   }
 
   if (G.mode === 'campaign') {
-    G.camProgressX = Math.max(G.camProgressX || 0, clamp(G.hero.x - W * 0.44, 0, maxCam));
-    const targetCam = G.hero.x + lookAhead - W * 0.40;
+    G.camProgressX = Math.max(G.camProgressX || 0, clamp(subject.x - W * 0.44, 0, maxCam));
+    if (downed) {
+      G.camProgressX = Math.min(G.camProgressX, clamp(downed.x - 48, 0, maxCam));
+    }
+    const targetCam = subject.x + lookAhead - W * 0.40;
     const minFloor = Math.max(0, G.camProgressX - 36);
-    const desiredCam = clamp(Math.max(minFloor, targetCam), 0, maxCam);
+    let desiredCam = clamp(Math.max(minFloor, targetCam), 0, maxCam);
+    if (downed) {
+      const maxKeep = clamp(downed.x - 48, 0, maxCam);
+      const minKeep = clamp(downed.x - (W - 72), 0, maxCam);
+      desiredCam = clamp(desiredCam, minKeep, maxKeep);
+    }
     G.camX += (desiredCam - G.camX) * Math.min(1, 7 * dt);
   } else {
-    const desiredCam = clamp(G.hero.x + lookAhead - W * 0.5, 0, maxCam);
+    const desiredCam = clamp(subject.x + lookAhead - W * 0.5, 0, maxCam);
     G.camX += (desiredCam - G.camX) * Math.min(1, 7 * dt);
   }
 }
@@ -234,7 +259,9 @@ function executeFixedTick(callbacks) {
       if (callbacks.onRestart) callbacks.onRestart();
     } else if (G.hitstop > 0) {
       G.hitstop = Math.max(0, G.hitstop - FIXED_DT);
+      latchUnconsumedEdges();
     } else {
+      releaseLatchedEdges();
       if (callbacks.updatePlaying) callbacks.updatePlaying(simDt, FIXED_DT);
       if (callbacks.updateEffects) callbacks.updateEffects(simDt);
     }

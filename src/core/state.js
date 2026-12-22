@@ -38,29 +38,46 @@ export function classifyPopupPriority(text) {
 }
 
 export function loadPrefs() {
-  const fallback = { reduceFlashing: false };
+  const fallback = { reduceFlashing: false, muted: false };
   try {
     if (typeof localStorage === 'undefined' || !localStorage) return fallback;
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     return {
-      reduceFlashing: Boolean(parsed && parsed.reduceFlashing)
+      reduceFlashing: Boolean(parsed && parsed.reduceFlashing),
+      muted: Boolean(parsed && parsed.muted)
     };
   } catch (_) {
     return fallback;
   }
 }
 
-function writePrefs(prefs) {
+function writePrefs(partial) {
   try {
-    if (typeof localStorage !== 'undefined' && localStorage) {
-      localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ reduceFlashing: Boolean(prefs && prefs.reduceFlashing) })
-      );
-    }
+    if (typeof localStorage === 'undefined' || !localStorage) return;
+    const prev = loadPrefs();
+    const next = {
+      reduceFlashing:
+        partial && Object.prototype.hasOwnProperty.call(partial, 'reduceFlashing')
+          ? Boolean(partial.reduceFlashing)
+          : prev.reduceFlashing,
+      muted:
+        partial && Object.prototype.hasOwnProperty.call(partial, 'muted')
+          ? Boolean(partial.muted)
+          : prev.muted
+    };
+    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
   } catch (_) {}
+}
+
+export function applyAudioPrefs() {
+  const prefs = loadPrefs();
+  sfx.muted = Boolean(prefs.muted);
+  if (sfx.synth && typeof sfx.synth.setMuted === 'function') {
+    sfx.synth.setMuted(sfx.muted);
+  }
+  return sfx.muted;
 }
 
 export function setReduceFlashing(val) {
@@ -361,6 +378,12 @@ export function addPopup(x, y, text, color = '#ffd166', scale = 1) {
   G.popups.push(entry);
   return entry;
 }
+
+sfx.onMuteChanged = (muted) => {
+  writePrefs({ muted: Boolean(muted) });
+};
+
+applyAudioPrefs();
 
 export function addCombo(hits = 1) {
   G.combo += hits;
