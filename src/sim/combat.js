@@ -49,12 +49,54 @@ export function getBaseDamageBonus() {
   return 1 + (G.save.upgrades.chain_alloy || 0) * 0.06;
 }
 
+export function getNearestLivingPlayer(x, y) {
+  const candidates = [];
+  if (G.hero && G.hero.hp > 0) candidates.push(G.hero);
+  if (G.coopHero && G.coopHero.hp > 0) candidates.push(G.coopHero);
+  if (candidates.length === 0) return G.hero || G.coopHero || null;
+  let best = candidates[0];
+  let bestD = Infinity;
+  for (const p of candidates) {
+    const dx = p.x - x;
+    const dy = p.y - 20 - y;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+function livingPartner(p) {
+  if (!p || !G.coopHero || !G.hero) return null;
+  const other = p.playerIndex === 1 ? G.hero : G.coopHero;
+  if (!other || other.hp <= 0) return null;
+  return other;
+}
+
+function finishRunGameOver() {
+  if (G.state === 'gameover') return;
+  if (G.mode === 'endless') {
+    const waveStars = Math.max(1, Math.floor(G.endlessWave / 2));
+    G.save.stars += waveStars;
+    G.runStarsEarned += waveStars;
+    G.save.bestEndlessWave = Math.max(G.save.bestEndlessWave || 0, G.endlessWave);
+    writeSaveData(G.save);
+  }
+  G.state = 'gameover';
+  sfx.explosion(true);
+  sfx.announce('GAME OVER!', 0.65, 0.95);
+  sfx.bgm.stop();
+}
+
 export function triggerThermobaricCombo(gx, gy, baseRadius, options = {}) {
   const master = hasPerk('thermobaric_master');
   const boost = master ? 1.45 : 1.0;
   const r = Math.round(baseRadius * 1.65 * boost);
   const dmg = Math.round(88 * boost * getBaseDamageBonus());
 
+  if (G.m1Cues) G.m1Cues.ignited = true;
   sfx.thermobaricBoom();
   addShake(11, 0.42);
   addChromaPulse(0.95);
@@ -366,39 +408,43 @@ export function hurtPlayer(p, rawDmg) {
 
   G.combo = 0;
 
-  if (p.hp <= 0 && p.playerIndex === 0) {
-    if (G.attractMode) {
-      p.hp = p.maxHp;
-      p.invuln = 2.0;
-      p.hurtTimer = 0;
-      G.bullets.length = 0;
-      return;
-    }
-    if (G.revives > 0) {
-      G.revives--;
-      p.hp = p.maxHp;
-      p.invuln = 2.4;
-      p.hurtTimer = 0;
-      G.bullets.length = 0;
-      sfx.overheat('PHOENIX DURIAN REVIVE!');
-      addShake(9, 0.4);
-      spawnSNKExplosion(p.x, p.y - 20, 4, 28, 1.1, 'thermobaric');
-      addPopup(p.x, p.y - 56, `续命金牌发动!! 满血复活! (剩余+${G.revives}UP)`, '#ffd166', 1.25);
-      return;
-    }
+  if (p.hp > 0) return;
 
-    if (G.mode === 'endless') {
-      const waveStars = Math.max(1, Math.floor(G.endlessWave / 2));
-      G.save.stars += waveStars;
-      G.runStarsEarned += waveStars;
-      G.save.bestEndlessWave = Math.max(G.save.bestEndlessWave || 0, G.endlessWave);
-      writeSaveData(G.save);
-    }
-    G.state = 'gameover';
-    sfx.explosion(true);
-    sfx.announce('GAME OVER!', 0.65, 0.95);
-    sfx.bgm.stop();
+  if (p.playerIndex === 0 && G.attractMode) {
+    p.hp = p.maxHp;
+    p.invuln = 2.0;
+    p.hurtTimer = 0;
+    G.bullets.length = 0;
+    return;
   }
+
+  if (G.revives > 0) {
+    G.revives--;
+    p.hp = p.maxHp;
+    p.invuln = 2.4;
+    p.hurtTimer = 0;
+    p.downAnnounce = false;
+    G.bullets.length = 0;
+    sfx.overheat('PHOENIX DURIAN REVIVE!');
+    addShake(9, 0.4);
+    spawnSNKExplosion(p.x, p.y - 20, 4, 28, 1.1, 'thermobaric');
+    addPopup(p.x, p.y - 56, `续命金牌发动!! 满血复活! (剩余+${G.revives}UP)`, '#ffd166', 1.25);
+    return;
+  }
+
+  p.vx = 0;
+  p.vy = 0;
+  const partner = livingPartner(p);
+  if (partner) {
+    if (!p.downAnnounce) {
+      p.downAnnounce = true;
+      const tag = p.playerIndex === 1 ? '2P' : '1P';
+      addPopup(p.x, p.y - 52, `${tag} 倒下! 靠近救援!`, '#ff4d6d', 1.05);
+    }
+    return;
+  }
+
+  finishRunGameOver();
 }
 
 export function getAimAngleFor(p) {

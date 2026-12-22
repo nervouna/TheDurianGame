@@ -103,6 +103,20 @@ export function getChoiceSynergies(choiceId, runPerks = G.runPerks) {
   );
 }
 
+export function getPerkSynergyPlans(choiceId, runPerks = G.runPerks) {
+  if (!choiceId) return [];
+  const owned = extractPerkIdSet(runPerks);
+  const plans = [];
+  for (const syn of PERK_SYNERGIES) {
+    if (!syn.perks.includes(choiceId)) continue;
+    const partnerId = syn.perks.find((id) => id !== choiceId) || null;
+    const ready = syn.perks.every((id) => id === choiceId || owned.has(id));
+    plans.push({ synergy: syn, partnerId, ready });
+  }
+  plans.sort((a, b) => Number(b.ready) - Number(a.ready));
+  return plans;
+}
+
 export function hasSynergy(synergyId, runPerks = G.runPerks) {
   return getActiveSynergies(runPerks).some((syn) => syn.id === synergyId);
 }

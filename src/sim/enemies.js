@@ -8,7 +8,7 @@ import {
   spawnPickup,
   awardCoins
 } from './props.js';
-import { triggerExplosion, hurtPlayer } from './combat.js';
+import { triggerExplosion, hurtPlayer, getNearestLivingPlayer, damageEnemy } from './combat.js';
 import { createBossParts, triggerBossIntro, updateBossAI } from './bosses.js';
 
 const ENEMY_STATS = {
@@ -89,10 +89,47 @@ export function spawnEnemy(def) {
   }
 }
 
+function campaignProgressX() {
+  let x = G.hero ? G.hero.x : 0;
+  let anyLiving = false;
+  if (G.hero && G.hero.hp > 0) {
+    x = G.hero.x;
+    anyLiving = true;
+  }
+  if (G.coopHero && G.coopHero.hp > 0) {
+    x = anyLiving ? Math.max(x, G.coopHero.x) : G.coopHero.x;
+  }
+  return x;
+}
+
+const BURN_TICK_INTERVAL = 0.5;
+
+function enemyStandingInFire(e) {
+  for (const fp of G.firePools) {
+    if (Math.abs(e.x - fp.x) < fp.width * 0.6 && Math.abs(e.y - fp.y) < 22) return true;
+  }
+  return false;
+}
+
+function tickBurn(e, dt) {
+  if (!(e.burnTimer > 0)) {
+    e.burnTick = 0;
+    return;
+  }
+  e.burnTimer = Math.max(0, e.burnTimer - dt);
+  e.burnTick = (e.burnTick || 0) + dt;
+  if (e.burnTick < BURN_TICK_INTERVAL || e.hp <= 0) return;
+  e.burnTick -= BURN_TICK_INTERVAL;
+  const inPool = enemyStandingInFire(e);
+  const base = isBossType(e.type) ? 4 : 6;
+  damageEnemy(e, inPool ? base * 0.5 : base, 0, true);
+}
+
 export function updateCampaignWaves() {
   if (G.mode !== 'campaign' || !G.hero) return;
+  const progressX = campaignProgressX();
   for (const w of G.waves) {
-    if (!w.spawned && G.hero.x >= w.triggerX) {
+    if (!w.spawned && progressX >= w.triggerX) {
       w.spawned = true;
       if (G.hero.shield < 30 && hasPerk('nyonya_shield')) G.hero.shield = 30;
       if (w.banner) {
@@ -124,7 +161,11 @@ export function checkEndlessWaveClear(onOpenShop, onNextWave) {
   return true;
 }
 
-function updateStandardEnemy(e, dt, slowMult, dx) {
+function updateStandardEnemy(e, dt, slowMult, target) {
+  const tx = target ? target.x : e.x;
+  const ty = target ? target.y : GROUND_Y;
+  const tvx = target ? target.vx || 0 : 0;
+  const dx = tx - e.x;
   if (e.type === 'mars_grunt') {
     e.vy += GRAVITY * dt;
     if (e.stunTimer <= 0) {
@@ -155,14 +196,14 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
       });
     }
   } else if (e.type === 'jetpack_raider') {
-    const tx = G.hero.x - e.facing * 95 + Math.sin(G.time * 3 + e.seed) * 45;
-    const ty = 105 + Math.sin(G.time * 4 + e.seed) * 28;
-    e.x += (tx - e.x) * 2.2 * slowMult * dt;
-    e.y += (ty - e.y) * 2.5 * slowMult * dt;
+    const hoverX = tx - e.facing * 95 + Math.sin(G.time * 3 + e.seed) * 45;
+    const hoverY = 105 + Math.sin(G.time * 4 + e.seed) * 28;
+    e.x += (hoverX - e.x) * 2.2 * slowMult * dt;
+    e.y += (hoverY - e.y) * 2.5 * slowMult * dt;
     e.shootTimer -= dt * slowMult;
     if (e.shootTimer <= 0 && Math.abs(dx) < 300) {
       e.shootTimer = 1.65 + rng() * 0.6;
-      const a = Math.atan2((G.hero.y - 20) - e.y, G.hero.x - e.x);
+      const a = Math.atan2((ty - 20) - e.y, tx - e.x);
       sfx.alienShoot();
       G.bullets.push({
         x: e.x,
@@ -211,7 +252,7 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
       e.shootTimer = 2.6;
       sfx.mortarLaunch();
       const flightT = 1.15;
-      const targetX = G.hero.x + G.hero.vx * 0.25;
+      const targetX = tx + tvx * 0.25;
       G.enemyMortars.push({
         x: e.x,
         y: e.y - 24,
@@ -221,20 +262,20 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
       });
     }
   } else if (e.type === 'kamikaze_jelly') {
-    const a = Math.atan2((G.hero.y - 22) - e.y, G.hero.x - e.x);
+    const a = Math.atan2((ty - 22) - e.y, tx - e.x);
     e.x += Math.cos(a) * 76 * slowMult * dt;
     e.y += Math.sin(a) * 76 * slowMult * dt;
-    if (Math.hypot(e.x - G.hero.x, e.y - (G.hero.y - 20)) < 20) {
-      hurtPlayer(G.hero, 18);
+    if (target && Math.hypot(e.x - target.x, e.y - (target.y - 20)) < 20) {
+      hurtPlayer(target, 18);
       spawnSNKExplosion(e.x, e.y, 2, 10, 0.8);
       e.hp = 0;
       return false;
     }
   } else if (e.type === 'sniper_drone') {
-    const tx = G.hero.x - e.facing * 165;
-    const ty = 86 + Math.sin(G.time * 2.5 + e.seed) * 18;
-    e.x += (tx - e.x) * 1.6 * slowMult * dt;
-    e.y += (ty - e.y) * 2.0 * slowMult * dt;
+    const perchX = tx - e.facing * 165;
+    const perchY = 86 + Math.sin(G.time * 2.5 + e.seed) * 18;
+    e.x += (perchX - e.x) * 1.6 * slowMult * dt;
+    e.y += (perchY - e.y) * 2.0 * slowMult * dt;
 
     if (e.aimTelegraph > 0) {
       e.aimTelegraph -= dt * slowMult;
@@ -255,20 +296,20 @@ function updateStandardEnemy(e, dt, slowMult, dx) {
     } else {
       e.shootTimer -= dt * slowMult;
       if (e.shootTimer <= 0 && Math.abs(dx) < 350) {
-        e.aimAngle = Math.atan2((G.hero.y - 20) - e.y, G.hero.x - e.x);
+        e.aimAngle = Math.atan2((ty - 20) - e.y, tx - e.x);
         e.aimTelegraph = 0.75;
       }
     }
   } else if (e.type === 'ufo') {
-    const targetX = G.hero.x + Math.sin(G.time * 1.8 + e.seed) * 100;
-    const targetY = 78 + Math.cos(G.time * 2.3 + e.seed) * 18;
-    e.x += (targetX - e.x) * 1.8 * slowMult * dt;
-    e.y += (targetY - e.y) * 2.2 * slowMult * dt;
+    const orbitX = tx + Math.sin(G.time * 1.8 + e.seed) * 100;
+    const orbitY = 78 + Math.cos(G.time * 2.3 + e.seed) * 18;
+    e.x += (orbitX - e.x) * 1.8 * slowMult * dt;
+    e.y += (orbitY - e.y) * 2.2 * slowMult * dt;
 
     e.shootTimer -= dt * slowMult;
     if (e.shootTimer <= 0 && Math.abs(dx) < 280) {
       e.shootTimer = 1.9 + rng() * 0.7;
-      const a = Math.atan2((G.hero.y - 20) - e.y, G.hero.x - e.x);
+      const a = Math.atan2((ty - 20) - e.y, tx - e.x);
       sfx.alienShoot();
       G.bullets.push({
         x: e.x,
@@ -363,15 +404,20 @@ export function updateEnemies(dt) {
     }
     if (e.poisonTimer > 0) e.poisonTimer -= dt;
     if (e.stunTimer > 0) e.stunTimer -= dt;
+    tickBurn(e, dt);
+    if (e.hp <= 0) continue;
 
     if (e.freezeTimer > 0) {
       e.freezeTimer -= dt;
       continue;
     }
 
+    const target = getNearestLivingPlayer(e.x, e.y) || G.hero;
+    const aimX = target ? target.x : e.x;
+
     if (G.bossIntro && G.bossIntro.timer > 0) {
       if (isBossType(e.type)) {
-        const dx = G.hero.x - e.x;
+        const dx = aimX - e.x;
         e.facing = dx >= 0 ? 1 : -1;
         updateBossAI(e, dt, 1.0);
       }
@@ -410,7 +456,7 @@ export function updateEnemies(dt) {
     }
 
     const slowMult = e.poisonTimer > 0 ? 0.35 : 1.0;
-    const dx = G.hero.x - e.x;
+    const dx = aimX - e.x;
 
     if (e.hitStun > 0 && !isBossType(e.type)) {
       stepEnemyHitStun(e, dt);
@@ -421,7 +467,7 @@ export function updateEnemies(dt) {
 
     if (isBossType(e.type)) {
       updateBossAI(e, dt, slowMult);
-    } else if (!updateStandardEnemy(e, dt, slowMult, dx)) {
+    } else if (!updateStandardEnemy(e, dt, slowMult, target)) {
       continue;
     }
 

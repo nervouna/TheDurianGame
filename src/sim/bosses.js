@@ -20,6 +20,7 @@ import {
   awardCoins
 } from './props.js';
 import { spawnEnemy } from './enemies.js';
+import { getNearestLivingPlayer } from './combat.js';
 import { openKopitiamShop } from './menus.js';
 import { applyCableImpulse } from './cables.js';
 
@@ -314,10 +315,17 @@ function chooseBossTelegraphSpec(e, rage) {
   return { kind: 'mortar_reticle', dur: rage ? 0.68 : 0.78, color: '#a3e635' };
 }
 
+function bossAimPoint(e, fallbackDx) {
+  const target = getNearestLivingPlayer(e.x, e.y);
+  if (!target) return { x: e.x + fallbackDx, y: GROUND_Y - 20 };
+  return { x: target.x, y: target.y - 20 };
+}
+
 function startBossTelegraph(e, rage) {
   const spec = chooseBossTelegraphSpec(e, rage);
-  const heroX = G.hero ? G.hero.x : e.x - 160;
-  const heroY = G.hero ? G.hero.y - 20 : GROUND_Y - 20;
+  const aim = bossAimPoint(e, -160);
+  const heroX = aim.x;
+  const heroY = aim.y;
   const originX = e.x;
   const originY = e.type === 'boss_leviathan' ? e.y - 34 : e.y - 14;
 
@@ -381,8 +389,9 @@ function maybeSpawnBossAdd(e) {
 }
 
 function executeTelegraphedAttack(e, tele, rage) {
-  const heroX = G.hero ? G.hero.x : e.x - 150;
-  const heroY = G.hero ? G.hero.y - 20 : GROUND_Y - 20;
+  const aim = bossAimPoint(e, -150);
+  const heroX = aim.x;
+  const heroY = aim.y;
   const originX = tele.x1;
   const originY = tele.y1;
 

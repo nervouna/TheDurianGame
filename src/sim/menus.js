@@ -125,7 +125,17 @@ export function loadCampaignMission(idx) {
           swung: false,
           swingAlpha: 1,
           mounted: false,
-          mountAlpha: 1
+          mountAlpha: 1,
+          spun: false,
+          spinAlpha: 0,
+          spinSeen: 0,
+          spinDismissed: false,
+          switched: false,
+          switchAlpha: 0,
+          switchSeen: 0,
+          switchDismissed: false,
+          ignited: false,
+          igniteAlpha: 0
         }
       : null;
   sfx.bgm.play(built.meta.bgm);
@@ -238,6 +248,38 @@ export function openKopitiamShop() {
   }
 }
 
+function applyShopItem(item) {
+  const players = [G.hero, G.coopHero].filter(Boolean);
+  if (item.id === 'mangosteen_feast') {
+    for (const p of players) {
+      p.hp = Math.min(p.maxHp, p.hp + 75);
+      p.heat = 0;
+      p.overheatTimer = 0;
+      p.pulpRations = (p.pulpRations || 0) + 2;
+      if (p.hp > 0) p.downAnnounce = false;
+    }
+  } else if (item.id === 'all_ammo_crate') {
+    for (const p of players) {
+      for (const k of ['musang', 'bio', 'redprawn', 'blackthorn', 'bamboo']) {
+        p.ammo[k] = (p.ammo[k] || 0) + 14;
+      }
+      p.bioBombs = (p.bioBombs || 0) + 3;
+    }
+  } else if (item.id === 'kopi_vitality') {
+    for (const p of players) {
+      p.maxHp += 25;
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      if (p.hp > 0) p.downAnnounce = false;
+    }
+  } else if (item.id === 'airdrop_trishaw') {
+    G.pendingAirdrop = 'trishaw_slug';
+  } else if (item.id === 'airdrop_wokmech') {
+    G.pendingAirdrop = 'wok_mech';
+  } else if (item.id === 'revive_token') {
+    G.revives += 1;
+  }
+}
+
 function handleShopMenu(up, down, left, right, confirm, m) {
   if (G.perkDraftChoices.length > 0) {
     if (left) {
@@ -251,7 +293,7 @@ function handleShopMenu(up, down, left, right, confirm, m) {
     if (wasJustPressed('Digit2')) G.shopIndex = 1;
     if (wasJustPressed('Digit3')) G.shopIndex = 2;
 
-    if (m.active && m.y >= 84 && m.y <= 258) {
+    if (m.moved && m.y >= 84 && m.y <= 258) {
       for (let i = 0; i < 3; i++) {
         const cx0 = 28 + i * 154;
         if (m.x >= cx0 && m.x <= cx0 + 146) G.shopIndex = i;
@@ -280,7 +322,7 @@ function handleShopMenu(up, down, left, right, confirm, m) {
     sfx.menuMove();
   }
 
-  if (m.active) {
+  if (m.moved) {
     if (m.y >= 242) G.shopIndex = SHOP_ITEMS.length;
     else if (m.y >= 76 && m.y < 238) {
       const idx = Math.floor((m.y - 76) / 27);
@@ -310,26 +352,7 @@ function handleShopMenu(up, down, left, right, confirm, m) {
     if (item && G.coins >= item.cost) {
       G.coins -= item.cost;
       sfx.coin();
-      if (item.id === 'mangosteen_feast') {
-        G.hero.hp = Math.min(G.hero.maxHp, G.hero.hp + 75);
-        G.hero.heat = 0;
-        G.hero.overheatTimer = 0;
-        G.hero.pulpRations += 2;
-      } else if (item.id === 'all_ammo_crate') {
-        for (const k of ['musang', 'bio', 'redprawn', 'blackthorn', 'bamboo']) {
-          G.hero.ammo[k] += 14;
-        }
-        G.hero.bioBombs += 3;
-      } else if (item.id === 'kopi_vitality') {
-        G.hero.maxHp += 25;
-        G.hero.hp = Math.min(G.hero.maxHp, G.hero.hp + 25);
-      } else if (item.id === 'airdrop_trishaw') {
-        G.pendingAirdrop = 'trishaw_slug';
-      } else if (item.id === 'airdrop_wokmech') {
-        G.pendingAirdrop = 'wok_mech';
-      } else if (item.id === 'revive_token') {
-        G.revives += 1;
-      }
+      applyShopItem(item);
     } else {
       sfx.playerHurt();
     }
@@ -358,7 +381,7 @@ export function handleMenus(dt) {
       G.menuIndex = (G.menuIndex + 1) % 5;
       sfx.menuMove();
     }
-    if (m.active && m.y >= 90 && m.y <= 245) {
+    if (m.moved && m.y >= 90 && m.y <= 245) {
       const hovered = Math.floor((m.y - 90) / 31);
       if (hovered >= 0 && hovered < 5) G.menuIndex = hovered;
     }

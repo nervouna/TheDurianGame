@@ -978,6 +978,7 @@ export function drawHero(ctx, p, time, isAttacking = false) {
   if (hdSpr && hdSpr.normal) {
     ctx.save();
     ctx.translate(Math.round(p.x), Math.round(p.y));
+    applyDownedHeroPose(ctx, p);
 
     if (p.invuln > 0 && pose !== 'hurt' && Math.floor(time * 24) % 2 === 0) {
       ctx.globalAlpha = 0.52;
@@ -1070,6 +1071,7 @@ export function drawHero(ctx, p, time, isAttacking = false) {
   const art = getArtCache();
   ctx.save();
   ctx.translate(Math.round(p.x), Math.round(p.y));
+  applyDownedHeroPose(ctx, p);
 
   if (p.invuln > 0 && pose !== 'hurt' && Math.floor(time * 24) % 2 === 0) {
     ctx.globalAlpha = 0.45;
@@ -2216,6 +2218,29 @@ function drawHitStunStars(ctx, e, time, recoilDir) {
   pxRect(ctx, -recoilDir * (7 + (dropOff >> 1)), headY + 10, 2, 2, '#ffffff');
 }
 
+function drawBurnFlames(ctx, e, time) {
+  if (!e || !(e.burnTimer > 0)) return;
+  const flick = Math.floor(time * 16 + (e.seed || 0)) % 3;
+  const bodyH = Math.min(56, (e.h || 28) + 6);
+  const bodyW = Math.min(36, (e.w || 22) + 4);
+  ctx.fillStyle = flick === 0 ? 'rgba(255, 90, 20, 0.34)' : 'rgba(255, 190, 11, 0.28)';
+  ctx.fillRect(-bodyW * 0.5, -bodyH, bodyW, bodyH * 0.7);
+  for (let i = -1; i <= 1; i++) {
+    const tongue = 5 + ((flick + i + 3) % 3) * 3;
+    const fx = i * 6;
+    const fy = -bodyH * 0.55 - tongue;
+    pxRect(ctx, fx - 2, fy, 4, tongue, i === 0 ? '#ffbe0b' : '#fb5607');
+    pxRect(ctx, fx - 1, fy - 2, 2, 2, '#fff3bf');
+  }
+}
+
+function applyDownedHeroPose(ctx, p) {
+  if (!p || p.isPreview || p.hp > 0) return;
+  const dir = (p.facing || 1) >= 0 ? 1 : -1;
+  ctx.rotate(dir * 1.05);
+  ctx.translate(0, 8);
+}
+
 export function drawEnemy(ctx, e, time) {
   const hdMap = {
     mars_grunt: 'enemy_mars_grunt',
@@ -2337,6 +2362,7 @@ export function drawEnemy(ctx, e, time) {
     }
 
     drawBossParts(ctx, e, time);
+    drawBurnFlames(ctx, e, time);
     ctx.restore();
     return;
   }
@@ -2577,6 +2603,7 @@ export function drawEnemy(ctx, e, time) {
   }
 
   drawBossParts(ctx, e, time);
+  drawBurnFlames(ctx, e, time);
   ctx.restore();
 }
 

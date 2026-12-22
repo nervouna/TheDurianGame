@@ -46,6 +46,11 @@ export class ArcadeAudio {
     this._syncSynth();
     this.muted = !this.muted;
     this.synth.setMuted(this.muted);
+    if (typeof this.onMuteChanged === 'function') {
+      try {
+        this.onMuteChanged(this.muted);
+      } catch (_) {}
+    }
     return this.muted;
   }
 
